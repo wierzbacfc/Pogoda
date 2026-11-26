@@ -197,7 +197,7 @@ function HeroSectionComponent({
   const commuteAnalysis = getCommuteAnalysis(hourlyData, currentIdx, airQuality);
 
   return (
-    <div className="relative overflow-hidden bg-gradient-to-b from-zinc-900/80 via-zinc-900/60 to-zinc-950/80 backdrop-blur-2xl border border-white/15 shadow-[0_16px_48px_rgba(0,0,0,0.6)] flex flex-col p-4 sm:p-5 gap-3 rounded-3xl transition-all duration-300 ease-out glass-isolate">
+    <div className="relative overflow-hidden bg-gradient-to-b from-zinc-900/85 via-zinc-950/75 to-zinc-950/85 backdrop-blur-2xl border border-white/15 shadow-[0_16px_48px_rgba(0,0,0,0.6)] flex flex-col p-3.5 sm:p-5 gap-2 rounded-3xl transition-all duration-300 ease-out glass-isolate">
       {/* Specular top light rim */}
       <div className="absolute top-0 inset-x-8 h-[1px] bg-gradient-to-r from-transparent via-white/30 to-transparent opacity-100" />
 
@@ -213,7 +213,7 @@ function HeroSectionComponent({
               {city.name}
             </h1>
             {displaySubtitle && (
-              <p className="text-[11px] text-zinc-400 truncate leading-none mt-0.5">
+              <p className="text-[11px] text-zinc-300 truncate leading-none mt-0.5">
                 {displaySubtitle}
               </p>
             )}
@@ -230,10 +230,10 @@ function HeroSectionComponent({
           {onRefresh && (
             <button
               onClick={onRefresh}
-              className="flex items-center gap-1 text-[10px] text-zinc-400 hover:text-white px-2 py-1 rounded-lg hover:bg-white/5 active:scale-95 transition-all cursor-pointer"
+              className="flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white px-2 py-1 rounded-lg hover:bg-white/5 active:scale-95 transition-all cursor-pointer"
               title="Dotknij, aby odświeżyć dane"
             >
-              <RefreshCw size={10} className={isRefreshing ? 'animate-spin text-blue-400' : 'text-zinc-500 hover:text-blue-400'} />
+              <RefreshCw size={11} className={isRefreshing ? 'animate-spin text-blue-400' : 'text-zinc-400 hover:text-blue-400'} />
               <span className="tabular-nums font-mono">
                 {lastUpdated ? new Date(lastUpdated).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) : 'Teraz'}
               </span>
@@ -243,20 +243,20 @@ function HeroSectionComponent({
       </div>
 
       {/* 2. Central Core: Grand Temperature & Weather Visual */}
-      <div className="flex items-center justify-between px-0.5 my-0.5">
+      <div className="flex items-center justify-between gap-2 px-0.5">
         {/* Left: Huge Temp & Rebuilt Secondary Temperatures */}
         <div className="flex flex-col justify-center">
           <div className="flex items-baseline">
-            <span className="text-7xl font-extralight text-white tabular-nums tracking-tighter leading-none drop-shadow-md">
+            <span className="text-6xl sm:text-7xl font-extralight text-white tabular-nums tracking-tighter leading-none drop-shadow-md">
               {Math.round(currentTemp)}
             </span>
-            <span className="text-4xl font-light text-cyan-400 ml-1">°</span>
+            <span className="text-3xl sm:text-4xl font-light text-cyan-400 ml-1">°</span>
           </div>
 
-          <div className="flex flex-col gap-1.5 mt-2.5">
+          <div className="flex flex-col gap-1 mt-1.5">
             {/* Feels Like Temperature */}
             <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-zinc-400 font-medium">Odczuwalna</span>
+              <span className="text-zinc-200 font-medium">Odczuwalna</span>
               <span className="font-bold text-white tabular-nums">{formatTemp(feelsLike)}</span>
             </div>
 
@@ -297,7 +297,7 @@ function HeroSectionComponent({
         </div>
 
         {/* Right: Weather Icon with Condition Description Placed Directly Below */}
-        <div className="flex-1 flex flex-col items-end justify-center pr-1 select-none">
+        <div className="min-w-0 flex-1 flex flex-col items-end justify-center pr-1 select-none">
           <div className="flex flex-col items-center">
             <div className="relative flex items-center justify-center">
               {/* Atmospheric ambient glow blooming directly behind 3D icon */}
@@ -307,8 +307,8 @@ function HeroSectionComponent({
               <WeatherIcon
                 code={weatherCode}
                 isDay={isDay}
-                size={105}
-                className="drop-shadow-[0_12px_24px_rgba(0,0,0,0.55)] transition-transform duration-300 hover:scale-105"
+                size={80}
+                className="sm:size-[105px]! drop-shadow-[0_12px_24px_rgba(0,0,0,0.55)] hover:scale-105"
               />
             </div>
 
@@ -321,17 +321,17 @@ function HeroSectionComponent({
       </div>
 
       {/* 3. Symmetrical Modules: Wind & Air Quality */}
-      <div className="grid grid-cols-2 gap-2 mt-1">
+      <div className="grid grid-cols-2 gap-2">
         {/* Module 1: Wiatr */}
         <div
           onClick={() => setExpandedCard(prev => prev === 'wind' ? null : 'wind')}
-          className={`bg-white/[0.04] border flex items-center shadow-sm transition-all cursor-pointer active:scale-[0.98] px-2.5 py-2.5 gap-2 rounded-2xl ${
+          className={`bg-white/[0.04] border flex items-center shadow-sm transition-all cursor-pointer active:scale-[0.98] px-2 py-1.5 gap-1.5 rounded-2xl ${
             expandedCard === 'wind'
               ? `${windTheme.borderGlow} ring-1 ring-white/20 bg-white/[0.08]`
               : 'border-white/10 hover:border-white/20'
           }`}
         >
-          <div className={`w-11 h-11 rounded-full ${windTheme.bgGlow} border ${windTheme.borderGlow} ${windTheme.shadowGlow} flex items-center justify-center shrink-0 relative transition-all duration-300`}>
+          <div className={`size-9 rounded-full ${windTheme.bgGlow} border ${windTheme.borderGlow} ${windTheme.shadowGlow} flex items-center justify-center shrink-0 relative transition-all duration-300`}>
             <Navigation2
               size={20}
               style={{ transform: `rotate(${windArrowRotation}deg)` }}
@@ -340,7 +340,7 @@ function HeroSectionComponent({
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between">
-              <span className="text-[9px] font-bold uppercase tracking-wider text-zinc-400">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-200">
                 Wiatr &bull; {windDirDetails.code}
               </span>
               <ChevronDown
@@ -349,9 +349,9 @@ function HeroSectionComponent({
               />
             </div>
             <div className="text-lg font-extrabold text-white leading-tight mt-0.5">
-              {Math.round(windSpeed)} <span className="text-[10px] font-normal text-zinc-400">km/h</span>
+              {Math.round(windSpeed)} <span className="text-[11px] font-normal text-zinc-200">km/h</span>
             </div>
-            <div className={`text-[9px] font-bold truncate mt-0.5 ${windGusts > windSpeed ? windTheme.textColor : 'text-zinc-400'}`}>
+            <div className={`text-[10px] font-bold truncate mt-0.5 ${windGusts > windSpeed ? windTheme.textColor : 'text-zinc-300'}`}>
               {windGusts > windSpeed ? `Porywy: ${windGusts} km/h` : 'Wiatr stabilny'}
             </div>
           </div>
@@ -360,14 +360,14 @@ function HeroSectionComponent({
         {/* Module 2: Jakość Powietrza */}
         <div
           onClick={() => setExpandedCard(prev => prev === 'aqi' ? null : 'aqi')}
-          className={`bg-white/[0.04] border flex items-center shadow-sm transition-all cursor-pointer active:scale-[0.98] px-2.5 py-2.5 gap-2 rounded-2xl ${
+          className={`bg-white/[0.04] border flex items-center shadow-sm transition-all cursor-pointer active:scale-[0.98] px-2 py-1.5 gap-1.5 rounded-2xl ${
             expandedCard === 'aqi'
               ? 'border-emerald-400/60 ring-1 ring-emerald-400/40 bg-white/[0.08]'
               : 'border-white/10 hover:border-emerald-400/30'
           }`}
         >
           <div
-            className="w-11 h-11 border-2 rounded-full bg-white/[0.04] flex flex-col items-center justify-center shrink-0 transition-all duration-300"
+            className="size-9 border-2 rounded-full bg-white/[0.04] flex flex-col items-center justify-center shrink-0 transition-all duration-300"
             style={{
               borderColor: aqiStatus.color,
               boxShadow: `0 0 10px ${aqiStatus.color}35`,
@@ -376,13 +376,13 @@ function HeroSectionComponent({
             <span className="text-sm font-black text-white leading-none">
               {formatAirQualityValue(aqiValue)}
             </span>
-            <span className="text-[7px] font-bold text-zinc-400 uppercase tracking-wider mt-0.5">
+            <span className="text-[9px] font-bold text-zinc-200 uppercase mt-0.5">
               AQI
             </span>
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between">
-              <span className="text-[9px] font-bold uppercase tracking-wider text-zinc-400">Powietrze</span>
+              <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-200">Powietrze</span>
               <ChevronDown
                 size={12}
                 className={`text-zinc-500 transition-transform duration-200 ${expandedCard === 'aqi' ? 'rotate-180 text-emerald-400' : ''}`}
@@ -394,7 +394,7 @@ function HeroSectionComponent({
             >
               {aqiStatus.label}
             </div>
-            <div className="text-[9px] text-zinc-400 truncate mt-0.5">
+            <div className="text-[10px] text-zinc-300 truncate mt-0.5">
               PM2.5: <strong className="text-zinc-200 font-semibold">{pm25}</strong> &bull; PM10: <strong className="text-zinc-200 font-semibold">{pm10}</strong>
             </div>
           </div>

@@ -4,7 +4,7 @@ import { HourlyData } from '@/lib/types';
 import { formatPrecipitationProbability, formatTemp, formatTime, getDateKeyFromHour } from '@/lib/utils';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import { Clock, Droplets, Maximize2 } from 'lucide-react';
-import React, { useId, useMemo } from 'react';
+import React, { useEffect, useId, useMemo, useRef } from 'react';
 
 interface HourlyForecastProps {
   hourlyData: HourlyData;
@@ -14,6 +14,9 @@ interface HourlyForecastProps {
 
 function HourlyForecastComponent({ hourlyData, currentIdx, onOpenLandscape }: HourlyForecastProps) {
   const probabilityGradientId = useId();
+  const scrollViewport = useRef<HTMLDivElement>(null);
+  const scrollIndicator = useRef<HTMLDivElement>(null);
+
   const items = useMemo(() => {
     const arr = [];
     let currentDayStr = getDateKeyFromHour(hourlyData.time[currentIdx]);
@@ -34,6 +37,41 @@ function HourlyForecastComponent({ hourlyData, currentIdx, onOpenLandscape }: Ho
 
     return arr;
   }, [hourlyData, currentIdx]);
+
+  useEffect(() => {
+    const viewport = scrollViewport.current;
+    const indicator = scrollIndicator.current;
+    const thumb = indicator?.firstElementChild as HTMLDivElement | null;
+    if (!viewport || !indicator || !thumb) return;
+
+    let viewportWidth = 0;
+    let maxScroll = 0;
+
+    const updatePosition = () => {
+      if (!maxScroll) return;
+      const offset = Math.max(0, Math.min(viewport.scrollLeft, maxScroll));
+      thumb.style.transform = `translateX(${(offset / viewportWidth) * 100}%)`;
+    };
+
+    const updateSize = () => {
+      viewportWidth = viewport.clientWidth;
+      const contentWidth = viewport.scrollWidth;
+      maxScroll = Math.max(0, contentWidth - viewportWidth);
+      indicator.hidden = !viewportWidth || !maxScroll;
+      if (indicator.hidden) return;
+      thumb.style.width = `${(viewportWidth / contentWidth) * 100}%`;
+      updatePosition();
+    };
+
+    updateSize();
+    const resizeObserver = new ResizeObserver(updateSize);
+    resizeObserver.observe(viewport);
+    viewport.addEventListener('scroll', updatePosition, { passive: true });
+    return () => {
+      resizeObserver.disconnect();
+      viewport.removeEventListener('scroll', updatePosition);
+    };
+  }, [items]);
 
 // Cubic Bezier Spline generator for smooth SVG curves
 function getSvgSpline(points: { x: number; y: number }[]): string {
@@ -80,19 +118,19 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
   }, [hourlyData, currentIdx]);
 
   return (
-    <div className="bg-zinc-900/50 backdrop-blur-2xl border border-white/10 rounded-3xl p-3.5 shadow-xl flex flex-col gap-3 glass-isolate">
+    <div className="bg-zinc-950/75 backdrop-blur-2xl border border-white/15 rounded-3xl p-3.5 shadow-xl flex flex-col gap-2.5 glass-isolate">
       {/* Header */}
-      <div className="flex items-center justify-between text-zinc-400 px-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-zinc-200 px-1">
         <div className="flex items-center gap-1.5">
           <Clock className="w-3.5 h-3.5 text-blue-400" />
-          <span className="text-[10px] uppercase tracking-wider font-bold">Prognoza godzinowa</span>
+          <span className="text-[11px] uppercase tracking-wide font-bold">Prognoza godzinowa</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-[10px] text-zinc-500 font-medium tracking-tight">Kolejne 36h</span>
+          <span className="text-[11px] text-zinc-300 font-medium whitespace-nowrap">36 h</span>
           {onOpenLandscape && (
             <button
               onClick={onOpenLandscape}
-              className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 hover:bg-blue-500/25 active:scale-95 border border-blue-400/30 text-[10px] text-blue-300 font-semibold transition-all cursor-pointer shadow-xs"
+              className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 hover:bg-blue-500/25 active:scale-95 border border-blue-400/30 text-[11px] text-blue-200 font-semibold transition-all cursor-pointer shadow-xs"
               title="Otwórz pełny wykres szczegółowy"
             >
               <Maximize2 size={10} className="text-blue-400" />
@@ -102,14 +140,20 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
         </div>
       </div>
 
-      {/* Horizontal Scroll Track optimized for Xiaomi 11 width */}
-      <div data-no-swipe="true" className="flex gap-1.5 overflow-x-auto [&::-webkit-scrollbar]{display:none} py-0.5 px-0.5">
+      <div
+        ref={scrollViewport}
+        role="region"
+        aria-label="Prognoza godzinowa, przewijana lista"
+        tabIndex={0}
+        data-no-swipe="true"
+        className="flex gap-1.5 overflow-x-auto scrollbar-hide py-0.5 px-0.5 rounded-xl focus-visible:outline-2 focus-visible:outline-blue-400"
+      >
         {items.map((item) => {
           if (item.type === 'separator') {
             return (
               <div key={item.key} className="flex-shrink-0 flex items-center px-1">
                 <div
-                  className="text-[9px] uppercase tracking-widest text-zinc-500 font-bold border-l border-white/15 pl-1.5 py-2"
+                  className="text-[10px] uppercase tracking-wide text-zinc-300 font-bold border-l border-white/15 pl-1.5 py-2"
                   style={{ writingMode: 'vertical-rl' }}
                 >
                   {item.text}
@@ -129,14 +173,14 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
           return (
             <div
               key={item.key}
-              className={`flex-shrink-0 w-[49px] flex flex-col items-center gap-1.5 py-2 px-1 rounded-2xl transition-all ${
+              className={`flex-shrink-0 w-[calc((100%_-_2.25rem)/6.5)] min-w-10 max-w-16 flex flex-col items-center gap-1.5 py-2 px-0.5 rounded-2xl transition-all ${
                 isActive
                   ? 'bg-blue-500/25 border border-blue-400/50 shadow-[0_0_16px_rgba(59,130,246,0.35)]'
                   : 'bg-white/[0.04] border border-white/[0.06] hover:bg-white/[0.08] active:scale-95 cursor-pointer'
               }`}
             >
               {/* Hour time */}
-              <span className={`text-[10px] font-semibold tabular-nums ${isActive ? 'text-blue-200' : 'text-zinc-400'}`}>
+              <span className={`text-[11px] font-semibold tabular-nums ${isActive ? 'text-blue-200' : 'text-zinc-200'}`}>
                 {timeLabel}
               </span>
 
@@ -152,26 +196,31 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
 
               {/* Micro badge: Clean Rain probability (no confusing 'k') */}
               {precipProb === null ? (
-                <span className="text-[9px] text-zinc-400 font-mono" title="Brak danych o szansie opadów">—</span>
+                <span className="text-[10px] text-zinc-300 font-mono" title="Brak danych o szansie opadów">—</span>
               ) : precipProb >= 15 ? (
-                <span className="text-[9px] text-cyan-400 font-extrabold tabular-nums flex items-center gap-0.5">
-                  <Droplets size={8} className="shrink-0 text-cyan-400" />
+                <span className="text-[10px] text-cyan-300 font-bold tabular-nums flex items-center gap-0.5">
+                  <Droplets size={8} className="shrink-0" />
                   {formatPrecipitationProbability(precipProb)}
                 </span>
               ) : (
-                <span className="text-[9px] text-zinc-600 font-mono">·</span>
+                <span className="text-[10px] text-zinc-400 font-mono">·</span>
               )}
             </div>
           );
         })}
       </div>
+      <div ref={scrollIndicator} hidden aria-hidden="true" className="h-[3px] rounded-full bg-white/10 overflow-hidden">
+        <div className="h-full rounded-full bg-blue-300/70" />
+      </div>
 
       {/* Hybrid Precipitation Chart: Permanently visible with smooth spline curve and mm bars */}
       <div className="pt-2 border-t border-white/5 animate-in fade-in duration-300">
         {/* Chart Card */}
-        <div className="bg-white/[0.02] border border-white/5 rounded-2xl p-2 flex flex-col gap-1.5 relative overflow-hidden">
+        <div className="bg-black/15 border border-white/10 rounded-2xl p-2 flex flex-col gap-1.5 relative overflow-hidden">
           {/* Main Visualizer Area (SVG + Overlayed Bars) */}
           <div className="relative h-20 w-full">
+            <span className="absolute right-0 top-[15.8%] -translate-y-1/2 text-[10px] tabular-nums text-zinc-200">100%</span>
+            <span className="absolute right-0 top-1/2 -translate-y-1/2 text-[10px] tabular-nums text-zinc-200">50%</span>
             {/* SVG Background Layer: Grid lines, scale labels, probability spline & glow area */}
             {(() => {
               const segments: { x: number; y: number; prob: number }[][] = [[]];
@@ -188,7 +237,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
 
               return (
                 <svg
-                  className="absolute inset-0 w-full h-full pointer-events-none"
+                  className="absolute top-0 left-0 w-[calc(100%_-_2rem)] h-full pointer-events-none"
                   viewBox="0 0 360 76"
                   preserveAspectRatio="none"
                 >
@@ -201,15 +250,8 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                   </defs>
 
                   {/* Horizontal Reference Grid Lines (100% and 50%) */}
-                  <line x1="8" y1="12" x2="322" y2="12" stroke="rgba(255,255,255,0.12)" strokeDasharray="3 3" />
-                  <text x="354" y="14" fill="rgba(255,255,255,0.35)" fontSize="7" textAnchor="end" fontFamily="monospace">
-                    100%
-                  </text>
-
-                  <line x1="8" y1="38" x2="322" y2="38" stroke="rgba(255,255,255,0.10)" strokeDasharray="3 3" />
-                  <text x="354" y="40" fill="rgba(255,255,255,0.35)" fontSize="7" textAnchor="end" fontFamily="monospace">
-                    50%
-                  </text>
+                  <line x1="8" y1="12" x2="352" y2="12" stroke="rgba(255,255,255,0.16)" strokeDasharray="3 3" />
+                  <line x1="8" y1="38" x2="352" y2="38" stroke="rgba(255,255,255,0.14)" strokeDasharray="3 3" />
 
                   {/* 0% Baseline */}
                   <line x1="8" y1="64" x2="352" y2="64" stroke="rgba(255,255,255,0.08)" />
@@ -253,9 +295,9 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                         {p.prob >= 35 && (
                           <text
                             x={p.x}
-                            y={Math.max(8, p.y - 4)}
+                            y={Math.max(9, p.y - 4)}
                             fill="#a5f3fc"
-                            fontSize="6.5"
+                            fontSize="8.5"
                             fontWeight="bold"
                             textAnchor="middle"
                           >
@@ -270,7 +312,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
             })()}
 
             {/* Bars Overlay Layer: Translucent mm columns anchored to baseline */}
-            <div className="absolute inset-0 grid grid-cols-12 items-end px-1 pb-3 pointer-events-none">
+            <div className="absolute inset-y-0 left-0 right-8 grid grid-cols-12 items-end px-1 pb-3 pointer-events-none">
               {(() => {
                 const maxRainCap = Math.max(1.5, Math.ceil((next12Precip.maxRain || 0) * 1.25 * 10) / 10);
 
@@ -289,12 +331,12 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                     <div key={idx} className="flex flex-col items-center justify-end h-full gap-0.5">
                       {/* Exact mm amount label above bar */}
                       <span
-                        className={`text-[8px] tabular-nums font-bold leading-none select-none ${
+                        className={`text-[9px] tabular-nums font-bold leading-none select-none ${
                           hasAmount
                             ? 'text-cyan-300 drop-shadow-[0_0_4px_rgba(34,211,238,0.5)]'
                             : (col.prob ?? 0) >= 20
-                            ? 'text-cyan-400/70'
-                            : 'text-zinc-600'
+                            ? 'text-cyan-300'
+                            : 'text-zinc-400'
                         }`}
                       >
                         {mmLabel}
@@ -317,14 +359,14 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
           </div>
 
           {/* Hour Labels Row */}
-          <div className="grid grid-cols-12 text-center px-1">
+          <div className="grid grid-cols-12 text-center pl-1 pr-9">
             {next12Precip.data.map((col, idx) => {
               const isHighlight = (col.prob ?? 0) >= 30 || col.amount > 0;
               return (
                 <span
                   key={idx}
-                  className={`text-[9px] tabular-nums leading-none ${
-                    isHighlight ? 'text-zinc-200 font-semibold' : 'text-zinc-500'
+                  className={`text-[10px] tabular-nums leading-none ${
+                    isHighlight ? 'text-white font-semibold' : 'text-zinc-300'
                   }`}
                 >
                   {col.time.split(':')[0]}
@@ -334,19 +376,19 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
           </div>
 
           {/* Legend Row */}
-          <div className="flex items-center justify-between text-[9px] text-zinc-400 px-1 pt-1.5 mt-0.5 border-t border-white/5 font-medium">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-zinc-200 px-1 pt-1.5 mt-0.5 border-t border-white/10 font-medium">
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2 rounded-xs bg-blue-500/60 border border-blue-400/40 inline-block" />
-              <span>Słupki: ilość wody [mm/h]</span>
+              <span>Ilość opadów (mm/h)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-3.5 h-0.5 rounded-full bg-cyan-400 shadow-[0_0_4px_rgba(34,211,238,0.8)] inline-block" />
-              <span>Linia: szansa [%]</span>
+              <span>Szansa opadów (%)</span>
             </div>
           </div>
 
           {next12Precip.data.some(col => col.prob === null) && (
-            <p className="text-[9px] text-zinc-400">Przerwa na linii oznacza brak danych o szansie opadów.</p>
+            <p className="text-[11px] text-zinc-300">Przerwa na linii oznacza brak danych o szansie opadów.</p>
           )}
         </div>
       </div>
