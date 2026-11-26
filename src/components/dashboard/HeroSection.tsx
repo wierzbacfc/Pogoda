@@ -35,7 +35,7 @@ interface HeroSectionProps {
   isRefreshing?: boolean;
   airQuality?: AirQualityData;
   commuteHours?: CommuteHours;
-  onCommuteTimeChange?: (field: keyof CommuteHours, time: string) => void;
+  onOpenCommuteHours?: () => void;
 }
 
 function HeroSectionComponent({
@@ -49,7 +49,7 @@ function HeroSectionComponent({
   isRefreshing,
   airQuality,
   commuteHours = DEFAULT_COMMUTE_HOURS,
-  onCommuteTimeChange,
+  onOpenCommuteHours,
 }: HeroSectionProps) {
   const [expandedCard, setExpandedCard] = useState<'wind' | 'aqi' | 'bike' | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
@@ -197,7 +197,6 @@ function HeroSectionComponent({
     : lastAqi >= firstAqi + 3 ? { label: '↗ Pogorszenie', color: 'text-amber-400' }
     : { label: '→ Stabilna', color: 'text-cyan-400' };
 
-  // Commute Windows Analysis (6:00-9:00 & 14:00-17:00)
   const commuteAnalysis = getCommuteAnalysis(hourlyData, currentIdx, airQuality, commuteHours);
 
   return (
@@ -676,45 +675,36 @@ function HeroSectionComponent({
 
           <div className="rounded-2xl bg-zinc-950/90 backdrop-blur-2xl border border-white/20 p-3.5 shadow-[0_16px_40px_rgba(0,0,0,0.7)] flex flex-col gap-3">
             {/* Header */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Bike size={15} className="text-emerald-400" />
-                <h4 className="text-xs font-bold text-white tracking-tight truncate">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Bike size={15} className="shrink-0 text-emerald-400" />
+                <h4 className="text-xs font-bold leading-tight text-white">
                   Rower &bull; {commuteAnalysis.contextTitle}
                 </h4>
-                <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${commuteAnalysis.badgeBg} ${commuteAnalysis.badgeBorder} ${commuteAnalysis.badgeText}`}
-                >
-                  {commuteAnalysis.overallVerdict}
-                </span>
               </div>
-              <button
-                onClick={() => setExpandedCard(null)}
-                className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 active:scale-90 flex items-center justify-center text-zinc-400 hover:text-white transition-all cursor-pointer"
-                aria-label="Zamknij"
-              >
-                <X size={13} />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {onOpenCommuteHours && (
+                  <button
+                    type="button"
+                    onClick={onOpenCommuteHours}
+                    aria-haspopup="dialog"
+                    aria-label="Ustaw godziny dojazdów"
+                    className="flex min-h-9 items-center gap-1 rounded-lg bg-white/5 px-2 text-[11px] font-semibold text-zinc-200 hover:bg-white/10 cursor-pointer"
+                  >
+                    <Clock size={13} className="text-emerald-300" aria-hidden="true" />
+                    Godziny
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setExpandedCard(null)}
+                  className="size-7 rounded-full bg-white/10 hover:bg-white/20 active:scale-90 flex items-center justify-center text-zinc-300 hover:text-white transition-all cursor-pointer"
+                  aria-label="Zamknij"
+                >
+                  <X size={13} />
+                </button>
+              </div>
             </div>
-
-            {onCommuteTimeChange && (
-              <fieldset className="rounded-xl bg-white/[0.03] border border-white/10 px-2.5 pb-2.5">
-                <legend className="px-1 text-[10px] font-bold uppercase tracking-wider text-zinc-300">Godziny dojazdów</legend>
-                <div className="grid grid-cols-2 gap-2 mt-1">
-                  {(['departure', 'return'] as const).map(field => (
-                    <label key={field} className="flex min-w-0 flex-col gap-1 text-xs text-zinc-300">
-                      {field === 'departure' ? 'Godzina wyjazdu' : 'Godzina powrotu'}
-                      <input
-                        type="time"
-                        value={commuteHours[field]}
-                        onChange={event => onCommuteTimeChange(field, event.currentTarget.value)}
-                        className="min-h-10 min-w-0 rounded-lg border border-white/15 bg-zinc-900 px-2 font-mono text-base text-white focus-visible:outline-2 focus-visible:outline-blue-400 [color-scheme:dark]"
-                      />
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            )}
 
             {/* Section 1: Najbliższe godziny (kolejne 4h) */}
             <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex flex-col gap-1.5">

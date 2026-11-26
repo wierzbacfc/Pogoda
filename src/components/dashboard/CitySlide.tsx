@@ -27,7 +27,7 @@ export interface CitySlideProps {
   onRefresh: () => void;
   onOpenLandscape?: () => void;
   commuteHours?: CommuteHours;
-  onCommuteTimeChange?: (field: keyof CommuteHours, time: string) => void;
+  onOpenCommuteHours?: () => void;
   isActive?: boolean;
 }
 
@@ -39,7 +39,7 @@ export const CitySlide = React.memo(function CitySlide({
   onRefresh,
   onOpenLandscape,
   commuteHours,
-  onCommuteTimeChange,
+  onOpenCommuteHours,
   isActive = true,
 }: CitySlideProps) {
   const displayCity: City = {
@@ -100,7 +100,7 @@ export const CitySlide = React.memo(function CitySlide({
               isRefreshing={weatherLoading}
               airQuality={weather.airQuality}
               commuteHours={commuteHours}
-              onCommuteTimeChange={onCommuteTimeChange}
+              onOpenCommuteHours={onOpenCommuteHours}
             />
 
             <HourlyForecast

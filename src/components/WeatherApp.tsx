@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { City } from '@/lib/types';
-import { DEFAULT_COMMUTE_HOURS, isCommuteTime, normalizeCommuteHours, type CommuteHours } from '@/lib/cycling';
+import { DEFAULT_COMMUTE_HOURS, normalizeCommuteHours, type CommuteHours } from '@/lib/cycling';
 import { getCurrentHourIndex, gpsDistance } from '@/lib/utils';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useGeolocation } from '@/hooks/useGeolocation';
@@ -14,6 +14,7 @@ import { BottomToolbar } from '@/components/BottomToolbar';
 import { Toast } from '@/components/ui/Toast';
 import { UpdatePrompt } from '@/components/ui/UpdatePrompt';
 import { CitySlide } from '@/components/dashboard/CitySlide';
+import { CommuteHoursDialog } from '@/components/settings/CommuteHoursDialog';
 
 import dynamic from 'next/dynamic';
 import { useLandscape } from '@/hooks/useLandscape';
@@ -100,8 +101,11 @@ export default function WeatherApp() {
   const [savedCities, setSavedCities] = useLocalStorage<City[]>('wpwa_cities', INITIAL_CITIES);
   const [savedCommuteHours, setCommuteHours] = useLocalStorage('wpwa_commute_hours', DEFAULT_COMMUTE_HOURS);
   const commuteHours = useMemo(() => normalizeCommuteHours(savedCommuteHours), [savedCommuteHours]);
-  const handleCommuteTimeChange = useCallback((field: keyof CommuteHours, time: string) => {
-    if (isCommuteTime(time)) setCommuteHours(previous => ({ ...normalizeCommuteHours(previous), [field]: time }));
+  const [commuteHoursOpen, setCommuteHoursOpen] = useState(false);
+  const openCommuteHours = useCallback(() => setCommuteHoursOpen(true), []);
+  const saveCommuteHours = useCallback((hours: CommuteHours) => {
+    setCommuteHours(hours);
+    setCommuteHoursOpen(false);
   }, [setCommuteHours]);
 
   // GPS with instant fallback to Poznań
@@ -738,7 +742,7 @@ export default function WeatherApp() {
                   onRefresh={handleRefreshAll}
                   onOpenLandscape={handleOpenLandscape}
                   commuteHours={commuteHours}
-                  onCommuteTimeChange={handleCommuteTimeChange}
+                  onOpenCommuteHours={openCommuteHours}
                   isActive={index === activeCityIndex}
                 />
               );
@@ -805,6 +809,9 @@ export default function WeatherApp() {
         />
 
         {radarOpen && <RadarModal city={activeCity} timezone={activeWeather?.timezone} onClose={() => setRadarOpen(false)} />}
+        {commuteHoursOpen && (
+          <CommuteHoursDialog hours={commuteHours} onSave={saveCommuteHours} onClose={() => setCommuteHoursOpen(false)} />
+        )}
       </div>
 
       {/* Landscape Mode Chart (Full Viewport Overlay with Smooth Crossfade Transition) */}
