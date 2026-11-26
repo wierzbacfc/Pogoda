@@ -2,6 +2,27 @@ import { HourlyData, AirQualityData } from './types';
 
 export type CommuteVerdict = 'yes' | 'warning' | 'no';
 
+export interface CommuteHours {
+  departure: string;
+  return: string;
+}
+
+export const DEFAULT_COMMUTE_HOURS: CommuteHours = { departure: '06:00', return: '14:00' };
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const COMMUTE_FORECAST_HOURS = 4;
+
+export function isCommuteTime(value: unknown): value is string {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+export function normalizeCommuteHours(hours: Partial<CommuteHours> | null | undefined): CommuteHours {
+  return {
+    departure: isCommuteTime(hours?.departure) ? hours.departure : DEFAULT_COMMUTE_HOURS.departure,
+    return: isCommuteTime(hours?.return) ? hours.return : DEFAULT_COMMUTE_HOURS.return,
+  };
+}
+
 export interface CommuteHourDetail {
   index: number;
   timeStr: string; // np. "06:00", "07:00"
@@ -25,6 +46,7 @@ export interface CommuteWindow {
   type: CommuteWindowType;
   title: string; // "Dojazd do pracy" lub "Powrót z pracy"
   timeRange: string; // "06:00 – 09:00" lub "14:00 – 17:00"
+  dateStr: string;
   hours: CommuteHourDetail[];
 
   // Agregaty
@@ -186,23 +208,24 @@ function calculateHourDetail(
 
 function calculateCommuteWindow(
   hourlyData: HourlyData,
-  dateStr: string,
+  startTime: number,
   type: CommuteWindowType,
   airQuality?: AirQualityData
 ): CommuteWindow {
-  const hoursConfig = type === 'morning' ? [6, 7, 8, 9] : [14, 15, 16, 17];
   const title = type === 'morning' ? 'Dojazd do pracy' : 'Powrót z pracy';
-  const timeRange = type === 'morning' ? '06:00 – 09:00' : '14:00 – 17:00';
+  const start = new Date(startTime).toISOString();
+  const end = new Date(startTime + (COMMUTE_FORECAST_HOURS - 1) * HOUR_MS).toISOString();
+  const dateStr = start.slice(0, 10);
+  const timeRange = `${start.slice(11, 16)} – ${end.slice(11, 16)}${end.slice(0, 10) === dateStr ? '' : ' (+1 dzień)'}`;
 
   const hourDetails: CommuteHourDetail[] = [];
 
-  for (const h of hoursConfig) {
-    let idx = findHourIndex(hourlyData, dateStr, h);
-    if (idx === -1) {
-      // Fallback: jeśli z jakiegoś powodu brak dokładnie tej godziny w time
-      idx = Math.max(0, Math.min(hourlyData.time.length - 1, h));
-    }
-    hourDetails.push(calculateHourDetail(hourlyData, idx, h, dateStr, airQuality));
+  for (let offset = 0; offset < COMMUTE_FORECAST_HOURS; offset++) {
+    const slot = new Date(startTime + offset * HOUR_MS);
+    const slotDate = slot.toISOString().slice(0, 10);
+    const hour = slot.getUTCHours();
+    const idx = findHourIndex(hourlyData, slotDate, hour);
+    if (idx >= 0) hourDetails.push(calculateHourDetail(hourlyData, idx, hour, slotDate, airQuality));
   }
 
   // Obliczenie agregatów
@@ -210,14 +233,15 @@ function calculateCommuteWindow(
   const knownProbabilities = hourDetails.flatMap(h => h.precipProb === null ? [] : [h.precipProb]);
   const maxPrecipProb = knownProbabilities.length ? Math.max(...knownProbabilities) : null;
   const elevatedRainChance = maxPrecipProb !== null && maxPrecipProb >= 40;
-  const missingRainChance = knownProbabilities.length < hoursConfig.length;
-  const maxRainHour = Math.max(...hourDetails.map((h) => h.precipitation));
-  const tempMin = Math.min(...hourDetails.map((h) => h.temp));
-  const tempMax = Math.max(...hourDetails.map((h) => h.temp));
-  const feelsMin = Math.min(...hourDetails.map((h) => h.feelsLike));
-  const feelsMax = Math.max(...hourDetails.map((h) => h.feelsLike));
-  const maxGusts = Math.max(...hourDetails.map((h) => h.windGusts));
-  const avgWind = Math.round(hourDetails.reduce((sum, h) => sum + h.windSpeed, 0) / hourDetails.length);
+  const missingHours = hourDetails.length < COMMUTE_FORECAST_HOURS;
+  const missingRainChance = knownProbabilities.length < hourDetails.length;
+  const maxRainHour = Math.max(0, ...hourDetails.map(h => h.precipitation));
+  const tempMin = hourDetails.length ? Math.min(...hourDetails.map(h => h.temp)) : 0;
+  const tempMax = hourDetails.length ? Math.max(...hourDetails.map(h => h.temp)) : 0;
+  const feelsMin = hourDetails.length ? Math.min(...hourDetails.map(h => h.feelsLike)) : 0;
+  const feelsMax = hourDetails.length ? Math.max(...hourDetails.map(h => h.feelsLike)) : 0;
+  const maxGusts = Math.max(0, ...hourDetails.map(h => h.windGusts));
+  const avgWind = hourDetails.length ? Math.round(hourDetails.reduce((sum, h) => sum + h.windSpeed, 0) / hourDetails.length) : 0;
   const anyStorm = hourDetails.some((h) => h.weatherCode >= 95);
   const anySnow = hourDetails.some((h) => [56, 57, 66, 67, 71, 73, 75, 77, 85, 86].includes(h.weatherCode));
 
@@ -250,14 +274,17 @@ function calculateCommuteWindow(
       verdictLabel = 'Śnieg / oblodzenie';
       verdictDesc = 'Śliska nawierzchnia – wysokie ryzyko upadku.';
     }
-  } else if (totalPrecip > 0.1 || elevatedRainChance || maxGusts >= 38 || feelsMin < 2 || missingRainChance) {
+  } else if (totalPrecip > 0.1 || elevatedRainChance || maxGusts >= 38 || feelsMin < 2 || missingRainChance || missingHours) {
     canRide = 'warning';
     badgeBg = 'bg-amber-500/20';
     badgeBorder = 'border-amber-400/40';
     badgeText = 'text-amber-300';
     dotColor = 'bg-amber-400';
 
-    if (totalPrecip > 0.1) {
+    if (!hourDetails.length) {
+      verdictLabel = 'Brak prognozy';
+      verdictDesc = 'Brak danych dla wybranej godziny.';
+    } else if (totalPrecip > 0.1) {
       verdictLabel = `Deszcz (${totalPrecip.toFixed(1)} mm)`;
       verdictDesc = `Możliwe opady deszczu (${totalPrecip.toFixed(1)} mm) – przygotuj błotniki i pelerynę.`;
     } else if (elevatedRainChance) {
@@ -271,7 +298,7 @@ function calculateCommuteWindow(
       verdictDesc = `Niska temperatura odczuwalna – załóż cieplejsze rękawiczki.`;
     } else {
       verdictLabel = 'Niepełna prognoza';
-      verdictDesc = 'Brak danych o szansie opadów dla części trasy.';
+      verdictDesc = missingHours ? 'Brakuje prognozy dla części godzin.' : 'Brak danych o szansie opadów dla części trasy.';
     }
   }
 
@@ -279,6 +306,7 @@ function calculateCommuteWindow(
     type,
     title,
     timeRange,
+    dateStr,
     hours: hourDetails,
     totalPrecip,
     maxPrecipProb,
@@ -302,7 +330,8 @@ function calculateCommuteWindow(
 export function getCommuteAnalysis(
   hourlyData: HourlyData,
   currentIdx: number,
-  airQuality?: AirQualityData
+  airQuality?: AirQualityData,
+  hours: CommuteHours = DEFAULT_COMMUTE_HOURS,
 ): CommuteAnalysis {
   const currentTimeStr = hourlyData.time[currentIdx] || '';
   const currentDateStr = currentTimeStr ? currentTimeStr.split('T')[0] : new Date().toISOString().split('T')[0];
@@ -317,46 +346,35 @@ export function getCommuteAnalysis(
     } catch {}
   }
 
-  const currentHour = simulatedHour !== null && !isNaN(simulatedHour)
+  const currentHour = simulatedHour !== null && simulatedHour >= 0 && simulatedHour < 24
     ? simulatedHour
     : (currentTimeStr ? parseInt(currentTimeStr.split('T')[1]?.slice(0, 2) || '12', 10) : new Date().getHours());
 
-  // Obliczenie daty jutrzejszej (kolejny dzień kalendarzowy)
-  const curDateObj = new Date(currentDateStr + 'T12:00:00Z');
-  curDateObj.setUTCDate(curDateObj.getUTCDate() + 1);
-  const tomorrowDateStr = curDateObj.toISOString().split('T')[0];
-
-  let contextMode: 'today_both' | 'today_return' | 'tomorrow_both' = 'tomorrow_both';
-  let contextTitle = 'Dojazd jutro';
-  let targetDateStr = tomorrowDateStr;
-  let targetDateFormatted = formatCommuteDate(tomorrowDateStr, 'Jutro');
-  const windows: CommuteWindow[] = [];
-
-  // Logika godzinowa użytkownika:
-  // 1. Przed 10:00 rano -> sprawdzamy DZIŚ (oba okna: 6-9 oraz 14-17)
-  // 2. Między 10:00 a 17:00 -> okno poranne minęło, podajemy TYLKO powrót z pracy (14-17 na DZIŚ)
-  // 3. Po 17:00 -> oba okna minęły, sprawdzamy JUTRO (oba okna: 6-9 oraz 14-17)
-  if (currentHour < 10) {
-    contextMode = 'today_both';
-    contextTitle = 'Dojazdy dziś';
-    targetDateStr = currentDateStr;
-    targetDateFormatted = formatCommuteDate(currentDateStr, 'Dziś');
-    windows.push(calculateCommuteWindow(hourlyData, currentDateStr, 'morning', airQuality));
-    windows.push(calculateCommuteWindow(hourlyData, currentDateStr, 'afternoon', airQuality));
-  } else if (currentHour >= 10 && currentHour < 17) {
-    contextMode = 'today_return';
-    contextTitle = 'Powrót z pracy';
-    targetDateStr = currentDateStr;
-    targetDateFormatted = formatCommuteDate(currentDateStr, 'Dziś');
-    windows.push(calculateCommuteWindow(hourlyData, currentDateStr, 'afternoon', airQuality));
-  } else {
-    contextMode = 'tomorrow_both';
-    contextTitle = 'Dojazd jutro';
-    targetDateStr = tomorrowDateStr;
-    targetDateFormatted = formatCommuteDate(tomorrowDateStr, 'Jutro');
-    windows.push(calculateCommuteWindow(hourlyData, tomorrowDateStr, 'morning', airQuality));
-    windows.push(calculateCommuteWindow(hourlyData, tomorrowDateStr, 'afternoon', airQuality));
+  // Forecast timestamps are local to the chosen city. Use UTC here only for calendar arithmetic.
+  const dayStart = Date.parse(`${currentDateStr}T00:00:00Z`);
+  const currentSlot = dayStart + currentHour * HOUR_MS;
+  const schedule = normalizeCommuteHours(hours);
+  let slots: { type: CommuteWindowType; start: number }[] = [];
+  for (const day of [-1, 0, 1]) {
+    const date = new Date(dayStart + day * DAY_MS).toISOString().slice(0, 10);
+    const departure = Date.parse(`${date}T${schedule.departure}:00Z`);
+    const returnTime = Date.parse(`${date}T${schedule.return}:00Z`);
+    const planned: typeof slots = [
+      { type: 'morning', start: departure },
+      { type: 'afternoon', start: returnTime < departure ? returnTime + DAY_MS : returnTime },
+    ];
+    slots = planned.filter(({ start }) => currentSlot < (Math.floor(start / HOUR_MS) + COMMUTE_FORECAST_HOURS) * HOUR_MS);
+    if (slots.length) break;
   }
+
+  const windows = slots.map(({ start, type }) => calculateCommuteWindow(hourlyData, start, type, airQuality));
+  const targetDateStr = windows[0]?.dateStr ?? currentDateStr;
+  const isTomorrow = targetDateStr > currentDateStr;
+  const isOvernight = targetDateStr < currentDateStr;
+  const returnOnly = windows.length === 1 && windows[0].type === 'afternoon';
+  const contextMode = isTomorrow ? 'tomorrow_both' : returnOnly ? 'today_return' : 'today_both';
+  const contextTitle = returnOnly ? 'Powrót z pracy' : isTomorrow ? 'Dojazd jutro' : isOvernight ? 'Dojazdy nocne' : 'Dojazdy dziś';
+  const targetDateFormatted = formatCommuteDate(targetDateStr, isTomorrow ? 'Jutro' : isOvernight ? 'Wczoraj' : 'Dziś');
 
   // Całościowy werdykt (agregacja okien)
   const hasNo = windows.some((w) => w.canRide === 'no');
@@ -384,13 +402,15 @@ export function getCommuteAnalysis(
 
   // Krótkie podsumowanie inline do kafelka
   let overallSummary = '';
-  if (windows.length === 1) {
+  if (!windows.length || windows.some(window => !window.hours.length)) {
+    overallSummary = 'Brak prognozy dla części dojazdów';
+  } else if (windows.length === 1) {
     const w = windows[0];
     overallSummary = `${w.timeRange}: ${w.tempMin}–${w.tempMax}° • ${w.totalPrecip > 0 ? w.totalPrecip.toFixed(1) + ' mm' : 'sucho'}`;
   } else {
     const m = windows[0];
     const a = windows[1];
-    overallSummary = `Rano: ${m.totalPrecip > 0 ? m.totalPrecip.toFixed(1) + 'mm' : '0mm'} (${m.tempMin}–${m.tempMax}°) • Powrót: ${a.totalPrecip > 0 ? a.totalPrecip.toFixed(1) + 'mm' : '0mm'} (${a.tempMin}–${a.tempMax}°)`;
+    overallSummary = `Wyjazd: ${m.totalPrecip > 0 ? m.totalPrecip.toFixed(1) + 'mm' : '0mm'} (${m.tempMin}–${m.tempMax}°) • Powrót: ${a.totalPrecip > 0 ? a.totalPrecip.toFixed(1) + 'mm' : '0mm'} (${a.tempMin}–${a.tempMax}°)`;
   }
 
   // Szczegółowy opis werdyktu do rozwiniętego dymka
@@ -421,8 +441,8 @@ export function getCommuteAnalysis(
 
   // Całościowy score
   const avgScore = Math.round(
-    windows.reduce((sum, w) => sum + Math.round(w.hours.reduce((hSum, h) => hSum + h.score, 0) / w.hours.length), 0) /
-      windows.length
+    windows.reduce((sum, w) => sum + w.hours.reduce((hSum, h) => hSum + h.score, 0), 0) /
+      Math.max(1, windows.reduce((count, window) => count + window.hours.length, 0))
   );
 
   return {

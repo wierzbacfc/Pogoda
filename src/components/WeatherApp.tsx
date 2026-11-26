@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { City } from '@/lib/types';
+import { DEFAULT_COMMUTE_HOURS, isCommuteTime, normalizeCommuteHours, type CommuteHours } from '@/lib/cycling';
 import { getCurrentHourIndex, gpsDistance } from '@/lib/utils';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useGeolocation } from '@/hooks/useGeolocation';
@@ -35,6 +36,8 @@ const SolarHorizonModal = dynamic(
   () => import('@/components/solar/SolarHorizonModal'),
   { ssr: false }
 );
+
+const RadarModal = dynamic(() => import('@/components/radar/RadarModal'), { ssr: false });
 
 const GPS_CITY: City = {
   id: 'gps',
@@ -95,6 +98,11 @@ const LAST_ACTIVE_CITY_KEY = 'wpwa_last_active_city_id';
 
 export default function WeatherApp() {
   const [savedCities, setSavedCities] = useLocalStorage<City[]>('wpwa_cities', INITIAL_CITIES);
+  const [savedCommuteHours, setCommuteHours] = useLocalStorage('wpwa_commute_hours', DEFAULT_COMMUTE_HOURS);
+  const commuteHours = useMemo(() => normalizeCommuteHours(savedCommuteHours), [savedCommuteHours]);
+  const handleCommuteTimeChange = useCallback((field: keyof CommuteHours, time: string) => {
+    if (isCommuteTime(time)) setCommuteHours(previous => ({ ...normalizeCommuteHours(previous), [field]: time }));
+  }, [setCommuteHours]);
 
   // GPS with instant fallback to Poznań
   const { coords, cityName, retry: retryGps } = useGeolocation();
@@ -138,6 +146,7 @@ export default function WeatherApp() {
   const [citiesSheetOpen, setCitiesSheetOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [solarModalOpen, setSolarModalOpen] = useState(false);
+  const [radarOpen, setRadarOpen] = useState(false);
   const { toasts, showToast, dismissToast } = useToast();
   
   const isLandscape = useLandscape();
@@ -728,6 +737,8 @@ export default function WeatherApp() {
                   weatherError={weatherError}
                   onRefresh={handleRefreshAll}
                   onOpenLandscape={handleOpenLandscape}
+                  commuteHours={commuteHours}
+                  onCommuteTimeChange={handleCommuteTimeChange}
                   isActive={index === activeCityIndex}
                 />
               );
@@ -735,7 +746,6 @@ export default function WeatherApp() {
           </div>
         </main>
 
-        {/* Minimalist Bottom Toolbar: Landscape Button | Centered CityDots with Scrubber | Solar Ray Button | Right List Button */}
         <BottomToolbar
           cities={cities}
           weatherMap={weatherMap}
@@ -744,6 +754,7 @@ export default function WeatherApp() {
           onSelectCity={handleSelectCity}
           onOpenCities={() => setCitiesSheetOpen(true)}
           onOpenLandscape={handleOpenLandscape}
+          onOpenRadar={() => setRadarOpen(true)}
           onOpenSolarHorizon={() => setSolarModalOpen(true)}
         />
 
@@ -792,6 +803,8 @@ export default function WeatherApp() {
           onClose={() => setSolarModalOpen(false)}
           city={activeCity}
         />
+
+        {radarOpen && <RadarModal city={activeCity} timezone={activeWeather?.timezone} onClose={() => setRadarOpen(false)} />}
       </div>
 
       {/* Landscape Mode Chart (Full Viewport Overlay with Smooth Crossfade Transition) */}

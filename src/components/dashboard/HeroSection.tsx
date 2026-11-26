@@ -22,7 +22,7 @@ import {
   Droplets,
   Clock,
 } from 'lucide-react';
-import { getCommuteAnalysis } from '@/lib/cycling';
+import { DEFAULT_COMMUTE_HOURS, getCommuteAnalysis, type CommuteHours } from '@/lib/cycling';
 
 interface HeroSectionProps {
   city: City;
@@ -34,6 +34,8 @@ interface HeroSectionProps {
   onRefresh?: () => void;
   isRefreshing?: boolean;
   airQuality?: AirQualityData;
+  commuteHours?: CommuteHours;
+  onCommuteTimeChange?: (field: keyof CommuteHours, time: string) => void;
 }
 
 function HeroSectionComponent({
@@ -46,6 +48,8 @@ function HeroSectionComponent({
   onRefresh,
   isRefreshing,
   airQuality,
+  commuteHours = DEFAULT_COMMUTE_HOURS,
+  onCommuteTimeChange,
 }: HeroSectionProps) {
   const [expandedCard, setExpandedCard] = useState<'wind' | 'aqi' | 'bike' | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
@@ -194,7 +198,7 @@ function HeroSectionComponent({
     : { label: '→ Stabilna', color: 'text-cyan-400' };
 
   // Commute Windows Analysis (6:00-9:00 & 14:00-17:00)
-  const commuteAnalysis = getCommuteAnalysis(hourlyData, currentIdx, airQuality);
+  const commuteAnalysis = getCommuteAnalysis(hourlyData, currentIdx, airQuality, commuteHours);
 
   return (
     <div className="relative overflow-hidden bg-gradient-to-b from-zinc-900/85 via-zinc-950/75 to-zinc-950/85 backdrop-blur-2xl border border-white/15 shadow-[0_16px_48px_rgba(0,0,0,0.6)] flex flex-col p-3.5 sm:p-5 gap-2 rounded-3xl transition-all duration-300 ease-out glass-isolate">
@@ -618,7 +622,9 @@ function HeroSectionComponent({
       )}
 
       {/* Module 3: Commute / Bike Bar (Minimal Height) */}
-      <div
+      <button
+        type="button"
+        aria-expanded={expandedCard === 'bike'}
         onClick={() => setExpandedCard((prev) => (prev === 'bike' ? null : 'bike'))}
         className={`bg-white/[0.04] border flex items-center justify-between shadow-sm transition-all cursor-pointer active:scale-[0.99] px-3 py-1.5 rounded-2xl mt-1 min-h-[36px] ${
           expandedCard === 'bike'
@@ -650,7 +656,7 @@ function HeroSectionComponent({
             }`}
           />
         </div>
-      </div>
+      </button>
 
       {/* Bike Speech Bubble (visible only when expandedCard === 'bike') */}
       {expandedCard === 'bike' && (
@@ -690,6 +696,25 @@ function HeroSectionComponent({
                 <X size={13} />
               </button>
             </div>
+
+            {onCommuteTimeChange && (
+              <fieldset className="rounded-xl bg-white/[0.03] border border-white/10 px-2.5 pb-2.5">
+                <legend className="px-1 text-[10px] font-bold uppercase tracking-wider text-zinc-300">Godziny dojazdów</legend>
+                <div className="grid grid-cols-2 gap-2 mt-1">
+                  {(['departure', 'return'] as const).map(field => (
+                    <label key={field} className="flex min-w-0 flex-col gap-1 text-xs text-zinc-300">
+                      {field === 'departure' ? 'Godzina wyjazdu' : 'Godzina powrotu'}
+                      <input
+                        type="time"
+                        value={commuteHours[field]}
+                        onChange={event => onCommuteTimeChange(field, event.currentTarget.value)}
+                        className="min-h-10 min-w-0 rounded-lg border border-white/15 bg-zinc-900 px-2 font-mono text-base text-white focus-visible:outline-2 focus-visible:outline-blue-400 [color-scheme:dark]"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
 
             {/* Section 1: Najbliższe godziny (kolejne 4h) */}
             <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex flex-col gap-1.5">
@@ -771,7 +796,7 @@ function HeroSectionComponent({
                           {win.title}
                         </span>
                         <span className="text-[10px] font-mono text-zinc-400">
-                          ({win.timeRange})
+                          ({win.timeRange}{win.dateStr !== commuteAnalysis.targetDateStr ? ', następnego dnia' : ''})
                         </span>
                       </div>
                       <span

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { City, WeatherResult } from '@/lib/types';
+import type { CommuteHours } from '@/lib/cycling';
 import { getCurrentHourIndex, getDateKeyFromHour, getDailyIndexForDate } from '@/lib/utils';
 import { HeroSection } from './HeroSection';
 import { HourlyForecast } from './HourlyForecast';
@@ -25,6 +26,8 @@ export interface CitySlideProps {
   weatherError: string | null;
   onRefresh: () => void;
   onOpenLandscape?: () => void;
+  commuteHours?: CommuteHours;
+  onCommuteTimeChange?: (field: keyof CommuteHours, time: string) => void;
   isActive?: boolean;
 }
 
@@ -35,6 +38,8 @@ export const CitySlide = React.memo(function CitySlide({
   weatherError,
   onRefresh,
   onOpenLandscape,
+  commuteHours,
+  onCommuteTimeChange,
   isActive = true,
 }: CitySlideProps) {
   const displayCity: City = {
@@ -94,6 +99,8 @@ export const CitySlide = React.memo(function CitySlide({
               onRefresh={onRefresh}
               isRefreshing={weatherLoading}
               airQuality={weather.airQuality}
+              commuteHours={commuteHours}
+              onCommuteTimeChange={onCommuteTimeChange}
             />
 
             <HourlyForecast

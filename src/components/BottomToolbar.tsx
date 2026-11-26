@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Menu, BarChart3, Sun } from 'lucide-react';
+import { Menu, BarChart3, Radar, Sun } from 'lucide-react';
 import { City, WeatherResult } from '@/lib/types';
 import { CityDots } from './dashboard/CityDots';
 import { CityScrubberHUD } from './dashboard/CityScrubberHUD';
@@ -14,6 +14,7 @@ interface BottomToolbarProps {
   onSelectCity: (index: number) => void;
   onOpenCities: () => void;
   onOpenLandscape?: () => void;
+  onOpenRadar?: () => void;
   onOpenSolarHorizon?: () => void;
 }
 
@@ -25,6 +26,7 @@ function BottomToolbarComponent({
   onSelectCity,
   onOpenCities,
   onOpenLandscape,
+  onOpenRadar,
   onOpenSolarHorizon,
 }: BottomToolbarProps) {
   const count = cities.length > 0 ? cities.length : (cityCount || 1);
@@ -246,8 +248,19 @@ function BottomToolbarComponent({
           />
         </div>
 
-        {/* Right Buttons: Solar Horizon Button + Cities List Button */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenRadar && (
+            <button
+              type="button"
+              onClick={onOpenRadar}
+              className="w-10 h-10 rounded-full bg-sky-500/15 hover:bg-sky-500/25 active:scale-90 border border-sky-400/35 flex items-center justify-center text-sky-300 transition-all shadow-md cursor-pointer"
+              title="Radar opadów"
+              aria-label="Radar opadów"
+            >
+              <Radar size={18} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          )}
+
           <button
             onClick={(e) => {
               e.stopPropagation();
