@@ -11,8 +11,20 @@ export interface RadarTimeline {
 const FRAME_PATH = /^\/v2\/radar\/[a-zA-Z0-9_-]+$/;
 const RADAR_HOST = 'https://tilecache.rainviewer.com';
 const RADAR_TIMELINE_URL = 'https://api.rainviewer.com/public/weather-maps.json';
+const FORECAST_MAP_HOST = 'https://weathermaps.weatherapi.com';
+const HOUR_SECONDS = 3600;
 
 export const RADAR_COVERAGE_URL = `${RADAR_HOST}/v2/coverage/0/256/{z}/{x}/{y}/0/0_0.png`;
+
+export function forecastMapTimes(now = Date.now()) {
+  const currentHour = Math.floor(now / 1000 / HOUR_SECONDS) * HOUR_SECONDS;
+  return Array.from({ length: 12 }, (_, index) => currentHour + (index + 1) * HOUR_SECONDS);
+}
+
+export function forecastTileUrl(time: number, revision: number) {
+  const hour = new Date(time * 1000).toISOString().slice(0, 13).replace(/[-T]/g, '');
+  return `${FORECAST_MAP_HOST}/precip/tiles/${hour}/{z}/{x}/{y}.png?v=${revision}`;
+}
 
 export function radarTileUrl(host: string, frame: RadarFrame) {
   return `${host}${frame.path}/256/{z}/{x}/{y}/2/1_1.png`;

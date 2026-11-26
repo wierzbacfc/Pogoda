@@ -16,10 +16,15 @@ export function isCommuteTime(value: unknown): value is string {
   return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
+function toWholeHour(value: unknown, fallback: string): string {
+  if (!isCommuteTime(value)) return fallback;
+  return `${value.slice(0, 2)}:00`;
+}
+
 export function normalizeCommuteHours(hours: Partial<CommuteHours> | null | undefined): CommuteHours {
   return {
-    departure: isCommuteTime(hours?.departure) ? hours.departure : DEFAULT_COMMUTE_HOURS.departure,
-    return: isCommuteTime(hours?.return) ? hours.return : DEFAULT_COMMUTE_HOURS.return,
+    departure: toWholeHour(hours?.departure, DEFAULT_COMMUTE_HOURS.departure),
+    return: toWholeHour(hours?.return, DEFAULT_COMMUTE_HOURS.return),
   };
 }
 
@@ -83,6 +88,8 @@ export interface CommuteAnalysis {
   canRideOverall: CommuteVerdict;
   overallScore: number;
   overallVerdict: string; // "Można jechać", "Ryzyko opadów", "Odradzamy rower"
+  compactSchedule: string; // np. "14:00–17:00" lub "06–09, 14–17"
+  compactReason: string; // np. "Można jechać" lub "Chłód (-5°C)"
   overallSummary: string; // krótki opis inline do kafelka
   detailedAdvice: string; // szczegółowy opis w dymku
 
@@ -113,12 +120,21 @@ function findHourIndex(hourlyData: HourlyData, dateStr: string, hour: number): n
   return idx;
 }
 
+function findHourlyAqi(rawTime: string, airQuality?: AirQualityData, fallbackCurrent = false): number | null | undefined {
+  if (rawTime && airQuality?.hourly?.time?.length) {
+    const idx = airQuality.hourly.time.indexOf(rawTime);
+    if (idx !== -1) return airQuality.hourly.european_aqi?.[idx];
+  }
+  return fallbackCurrent ? airQuality?.european_aqi : undefined;
+}
+
 function calculateHourDetail(
   hourlyData: HourlyData,
   idx: number,
   fallbackHour: number,
   fallbackDateStr: string,
-  airQuality?: AirQualityData
+  airQuality?: AirQualityData,
+  useCurrentAqiFallback = false
 ): CommuteHourDetail {
   const rawTime = hourlyData.time[idx] || '';
   const timeStr = rawTime.length >= 16 ? rawTime.slice(11, 16) : `${fallbackHour < 10 ? '0' : ''}${fallbackHour}:00`;
@@ -132,7 +148,7 @@ function calculateHourDetail(
   const windSpeed = Math.round(hourlyData.windspeed_10m[idx] ?? 0);
   const windGusts = Math.round(hourlyData.windgusts_10m?.[idx] ?? windSpeed * 1.35);
   const isDay = (hourlyData.is_day?.[idx] ?? 1) === 1;
-  const aqi = airQuality?.european_aqi;
+  const aqi = findHourlyAqi(rawTime, airQuality, useCurrentAqiFallback);
 
   let score = 100;
   let isRain = false;
@@ -431,7 +447,7 @@ export function getCommuteAnalysis(
       const rawTime = hourlyData.time[idx] || '';
       const hourNum = rawTime.length >= 13 ? parseInt(rawTime.slice(11, 13), 10) : (currentHour + i) % 24;
       const dStr = rawTime.length >= 10 ? rawTime.slice(0, 10) : currentDateStr;
-      const detail = calculateHourDetail(hourlyData, idx, hourNum, dStr, airQuality);
+      const detail = calculateHourDetail(hourlyData, idx, hourNum, dStr, airQuality, i === 0);
       if (i === 0) {
         detail.timeStr = 'Teraz';
       }
@@ -445,6 +461,22 @@ export function getCommuteAnalysis(
       Math.max(1, windows.reduce((count, window) => count + window.hours.length, 0))
   );
 
+  // Zwięzły podpis godzin oraz konkretny powód dla zwiniętego paska Rower
+  const formatCompactSpan = (win: CommuteWindow) => {
+    const clean = win.timeRange.replace(' (+1 dzień)', '');
+    const [from, to] = clean.split(' – ');
+    return `${from.slice(0, 2)}–${to.slice(0, 2)}`;
+  };
+  const compactSchedule = windows.length === 1
+    ? windows[0].timeRange.replace(' (+1 dzień)', '').replace(' – ', '–')
+    : windows.length >= 2
+    ? `${isTomorrow ? 'Jutro ' : ''}${formatCompactSpan(windows[0])}, ${formatCompactSpan(windows[1])}`
+    : schedule.departure;
+  const primaryIssueWindow = windows.find(w => w.canRide === 'no') ?? warningWindows[0];
+  const compactReason = canRideOverall === 'yes'
+    ? 'Można jechać'
+    : (primaryIssueWindow?.verdictLabel || overallVerdict);
+
   return {
     contextMode,
     contextTitle,
@@ -455,6 +487,8 @@ export function getCommuteAnalysis(
     canRideOverall,
     overallScore: avgScore,
     overallVerdict,
+    compactSchedule,
+    compactReason,
     overallSummary,
     detailedAdvice,
     badgeBg,

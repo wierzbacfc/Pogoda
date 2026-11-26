@@ -70,9 +70,9 @@ export function getDayLabel(isoDate: string, index: number, todayDateKey?: strin
   if (index === 0) return 'Dziś';
   if (index === 1) return 'Jutro';
   
-  const date = new Date(isoDate);
+  const date = new Date(isoDate + 'T12:00:00Z');
   const days = ['Niedz.', 'Pon.', 'Wt.', 'Śr.', 'Czw.', 'Pt.', 'Sob.'];
-  return days[date.getDay()];
+  return days[date.getUTCDay()];
 }
 
 export function getWeekdayLabel(dateKey: string) {
@@ -138,8 +138,8 @@ export function getMoonPhaseInfo(date: Date = new Date()) {
 
 export function isWeekendDay(isoDate: string) {
   if (!isoDate) return false;
-  const d = new Date(isoDate);
-  const day = d.getDay();
+  const d = new Date(isoDate + 'T12:00:00Z');
+  const day = d.getUTCDay();
   return day === 0 || day === 6; // Sunday or Saturday
 }
 

@@ -3,6 +3,8 @@
 import { useLayoutEffect, useRef, type FormEvent } from 'react';
 import { isCommuteTime, type CommuteHours } from '@/lib/cycling';
 
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`);
+
 interface CommuteHoursDialogProps {
   hours: CommuteHours;
   onSave: (hours: CommuteHours) => void;
@@ -47,13 +49,18 @@ export function CommuteHoursDialog({ hours, onSave, onClose }: CommuteHoursDialo
           ] as const).map(([field, label]) => (
             <label key={field} className="flex min-w-0 flex-col gap-1.5 text-xs text-zinc-200">
               {label}
-              <input
-                type="time"
+              <select
                 name={field}
                 defaultValue={hours[field]}
                 required
-                className="min-h-11 min-w-0 rounded-lg border border-white/20 bg-zinc-900 px-2 font-mono text-base text-white focus-visible:outline-2 focus-visible:outline-emerald-400 [color-scheme:dark]"
-              />
+                className="min-h-11 min-w-0 rounded-lg border border-white/20 bg-zinc-900 px-2.5 font-mono text-base text-white focus-visible:outline-2 focus-visible:outline-emerald-400 cursor-pointer [color-scheme:dark]"
+              >
+                {HOUR_OPTIONS.map(option => (
+                  <option key={option} value={option} className="bg-zinc-900 text-white">
+                    {option}
+                  </option>
+                ))}
+              </select>
             </label>
           ))}
         </div>

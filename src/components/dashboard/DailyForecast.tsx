@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, memo } from 'react';
+import { useState, useId, memo } from 'react';
 import { DailyData, HourlyData } from '@/lib/types';
 import { formatPrecipitationProbability, getDayLabel, getDateKeyFromHour, isWeekendDay } from '@/lib/utils';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
@@ -20,7 +20,13 @@ interface DailyForecastProps {
   dailyStartIdx: number;
 }
 
+function formatShortDate(dateStr: string): string {
+  if (!dateStr || dateStr.length < 10) return '';
+  return `${dateStr.slice(8, 10)}.${dateStr.slice(5, 7)}`;
+}
+
 function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartIdx }: DailyForecastProps) {
+  const uid = useId();
   const [isExpanded, setIsExpanded] = useState(true);
   const [expandedDayDate, setExpandedDayDate] = useState<string | null>(null);
 
@@ -64,7 +70,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
       </div>
 
       {/* Days List */}
-      <div className="flex flex-col divide-y divide-white/5">
+      <div className="flex flex-col">
         {Array.from({ length: visibleDaysCount }).map((_, i) => {
           const idx = dailyStartIdx + i;
           const dateStr = dailyData.time[idx];
@@ -75,6 +81,9 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
           const precipSum = dailyData.precipitation_sum?.[idx] ?? 0;
           const isToday = i === 0;
           const isDayExpanded = expandedDayDate === dateStr;
+          const shortDate = formatShortDate(dateStr);
+          const dropClipId = `${uid}-drop-clip-${idx}`;
+          const dropGradId = `${uid}-drop-grad-${idx}`;
 
           // Bar positioning
           const leftPercent = Math.max(0, Math.min(100, ((minTemp - globalMin) / rangeSpan) * 100));
@@ -87,38 +96,64 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
 
           return (
             <div key={dateStr} className="flex flex-col">
+              {i === 7 && (
+                <div className="flex items-center gap-2 pt-2.5 pb-1" role="separator">
+                  <span className="h-px flex-1 bg-white/15" />
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Drugi tydzień
+                  </span>
+                  <span className="h-px flex-1 bg-white/15" />
+                </div>
+              )}
               <div
                 onClick={() => setExpandedDayDate(prev => prev === dateStr ? null : dateStr)}
-                className={`flex items-center gap-2 py-2.5 hover:bg-white/[0.04] active:bg-white/[0.06] transition-all px-1.5 -mx-1.5 rounded-xl cursor-pointer ${
+                className={`flex items-center gap-1.5 py-2.5 hover:bg-white/[0.04] active:bg-white/[0.06] transition-all px-1.5 -mx-1.5 rounded-xl cursor-pointer ${
+                  i > 0 && i !== 7 ? 'border-t border-white/5' : ''
+                } ${
                   isDayExpanded ? 'bg-white/[0.03]' : ''
                 }`}
               >
-                {/* Day label (Tightened width to eliminate dead space before icon) */}
+                {/* Day label + short date */}
                 {(() => {
                   const isWeekend = isWeekendDay(dateStr);
                   const dayName = getDayLabel(dateStr, i, todayDateKey);
                   return (
-                    <div
-                      className={`w-9.5 text-xs shrink-0 ${
-                        isToday
-                          ? 'text-blue-400 font-bold'
-                          : isWeekend
-                          ? 'text-amber-300/90 font-semibold'
-                          : 'text-zinc-300 font-semibold'
-                      }`}
-                    >
-                      {dayName}
+                    <div className="w-[74px] shrink-0 flex items-baseline gap-1 min-w-0">
+                      <span
+                        className={`text-xs truncate ${
+                          isToday
+                            ? 'text-blue-400 font-bold'
+                            : isWeekend
+                            ? 'text-amber-300/90 font-semibold'
+                            : 'text-zinc-200 font-semibold'
+                        }`}
+                      >
+                        {dayName}
+                      </span>
+                      {shortDate && (
+                        <span
+                          className={`text-[10px] tabular-nums shrink-0 ${
+                            isToday
+                              ? 'text-blue-300/80 font-semibold'
+                              : isWeekend
+                              ? 'text-amber-200/70'
+                              : 'text-zinc-400'
+                          }`}
+                        >
+                          {shortDate}
+                        </span>
+                      )}
                     </div>
                   );
                 })()}
 
                 {/* Weather icon */}
-                <div className="w-6 flex justify-center shrink-0">
-                  <WeatherIcon code={weatherCode} isDay={true} size={21} />
+                <div className="w-5.5 flex justify-center shrink-0">
+                  <WeatherIcon code={weatherCode} isDay={true} size={20} />
                 </div>
 
                 {/* Radar Droplet Gauge (Slightly enlarged, distinct droplet, Ring = %, Liquid = mm) */}
-                <div className="w-15 shrink-0 flex items-center gap-1.5 pl-0.5" title={precipProb === null ? 'Brak danych o szansie opadów' : undefined}>
+                <div className="w-[60px] shrink-0 flex items-center gap-1 pl-0.5" title={precipProb === null ? 'Brak danych o szansie opadów' : undefined}>
                   {(precipProb ?? 0) >= 15 || precipSum > 0 ? (
                     <>
                       {/* Circular Progress Ring + Centered Vivid Liquid Droplet */}
@@ -150,10 +185,10 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                           <svg viewBox="0 0 16 22" className="w-3 h-3.5 overflow-visible">
                             <defs>
-                              <clipPath id={`drop-clip-${idx}`}>
+                              <clipPath id={dropClipId}>
                                 <path d="M8 1.5 C8 1.5 2 9.5 2 14.5 A6 6 0 0 0 14 14.5 C14 9.5 8 1.5 8 1.5 Z" />
                               </clipPath>
-                              <linearGradient id={`drop-grad-${idx}`} x1="0" y1="1" x2="0" y2="0">
+                              <linearGradient id={dropGradId} x1="0" y1="1" x2="0" y2="0">
                                 <stop offset="0%" stopColor={precipSum >= 8 ? '#e11d48' : '#0284c7'} />
                                 <stop offset="100%" stopColor={precipSum >= 8 ? '#fb7185' : '#38bdf8'} />
                               </linearGradient>
@@ -166,13 +201,13 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                               strokeWidth="1.3"
                             />
                             {/* Vivid liquid fill level */}
-                            <g clipPath={`url(#drop-clip-${idx})`}>
+                            <g clipPath={`url(#${dropClipId})`}>
                               <rect
                                 x="0"
                                 y={22 - Math.max(3, Math.min(21, (Math.min(precipSum, 15) / 15) * 19 + 3))}
                                 width="16"
                                 height="22"
-                                fill={`url(#drop-grad-${idx})`}
+                                fill={`url(#${dropGradId})`}
                                 className="drop-shadow-[0_0_3px_rgba(56,189,248,0.9)]"
                               />
                             </g>
@@ -188,11 +223,11 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                           {formatPrecipitationProbability(precipProb)}
                         </span>
                         {precipSum >= 0.05 ? (
-                          <span className="text-[8px] text-zinc-100 font-semibold tabular-nums leading-tight">
+                          <span className="text-[8px] text-zinc-100 font-semibold tabular-nums leading-tight whitespace-nowrap">
                             {precipSum >= 10 ? Math.round(precipSum) : precipSum.toFixed(1)} mm
                           </span>
                         ) : (
-                          <span className="text-[7.5px] text-zinc-400 font-medium tabular-nums leading-tight">
+                          <span className="text-[7.5px] text-zinc-400 font-medium tabular-nums leading-tight whitespace-nowrap">
                             &lt;0.1 mm
                           </span>
                         )}

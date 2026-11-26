@@ -21,6 +21,7 @@ import {
   Sunset,
   Droplets,
   Clock,
+  WifiOff,
 } from 'lucide-react';
 import { DEFAULT_COMMUTE_HOURS, getCommuteAnalysis, type CommuteHours } from '@/lib/cycling';
 
@@ -31,6 +32,8 @@ interface HeroSectionProps {
   currentIdx: number;
   dailyIdx: number;
   lastUpdated?: number;
+  isFromCache?: boolean;
+  isOfflineFallback?: boolean;
   onRefresh?: () => void;
   isRefreshing?: boolean;
   airQuality?: AirQualityData;
@@ -45,6 +48,8 @@ function HeroSectionComponent({
   currentIdx,
   dailyIdx,
   lastUpdated,
+  isFromCache = false,
+  isOfflineFallback = false,
   onRefresh,
   isRefreshing,
   airQuality,
@@ -199,6 +204,19 @@ function HeroSectionComponent({
 
   const commuteAnalysis = getCommuteAnalysis(hourlyData, currentIdx, airQuality, commuteHours);
 
+  const isOlderDay = (() => {
+    if (!lastUpdated) return false;
+    const d = new Date(lastUpdated);
+    const now = new Date();
+    return d.getFullYear() !== now.getFullYear() || d.getMonth() !== now.getMonth() || d.getDate() !== now.getDate();
+  })();
+  const formattedUpdatedAt = lastUpdated
+    ? isOlderDay
+      ? new Date(lastUpdated).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+      : new Date(lastUpdated).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
+    : 'Teraz';
+  const isStaleCache = !isOfflineFallback && isFromCache && Boolean(lastUpdated && Date.now() - lastUpdated > 15 * 60 * 1000);
+
   return (
     <div className="relative overflow-hidden bg-gradient-to-b from-zinc-900/85 via-zinc-950/75 to-zinc-950/85 backdrop-blur-2xl border border-white/15 shadow-[0_16px_48px_rgba(0,0,0,0.6)] flex flex-col p-3.5 sm:p-5 gap-2 rounded-3xl transition-all duration-300 ease-out glass-isolate">
       {/* Specular top light rim */}
@@ -223,22 +241,46 @@ function HeroSectionComponent({
           </div>
         </div>
 
-        {/* Right side: GPS & Refresh button */}
+        {/* Right side: GPS & Freshness / Refresh button */}
         <div className="flex items-center gap-1.5 shrink-0">
           {city.isGps && (
-            <span className="text-[9px] uppercase font-extrabold tracking-widest px-2.5 py-1 rounded-full bg-blue-500/15 border border-blue-400/30 text-blue-400 shrink-0 shadow-[0_0_8px_rgba(59,130,246,0.2)]">
+            <span className="text-[9px] uppercase font-extrabold tracking-widest px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-400/30 text-blue-400 shrink-0 shadow-[0_0_8px_rgba(59,130,246,0.2)]">
               GPS
             </span>
           )}
           {onRefresh && (
             <button
               onClick={onRefresh}
-              className="flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white px-2 py-1 rounded-lg hover:bg-white/5 active:scale-95 transition-all cursor-pointer"
-              title="Dotknij, aby odświeżyć dane"
+              className={`flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-full border active:scale-95 transition-all cursor-pointer ${
+                isOfflineFallback
+                  ? 'bg-amber-500/15 border-amber-400/35 text-amber-200 hover:bg-amber-500/25'
+                  : isStaleCache
+                  ? 'bg-amber-500/10 border-amber-400/25 text-amber-200/90 hover:bg-amber-500/20'
+                  : 'bg-white/[0.04] border-white/10 text-zinc-200 hover:text-white hover:bg-white/10'
+              }`}
+              title={
+                isOfflineFallback
+                  ? 'Tryb offline — wyświetlane są ostatnie zapisane dane. Dotknij, aby odświeżyć.'
+                  : isStaleCache
+                  ? 'Dane z pamięci podręcznej. Dotknij, aby odświeżyć.'
+                  : 'Aktualna prognoza. Dotknij, aby odświeżyć.'
+              }
             >
-              <RefreshCw size={11} className={isRefreshing ? 'animate-spin text-blue-400' : 'text-zinc-400 hover:text-blue-400'} />
-              <span className="tabular-nums font-mono">
-                {lastUpdated ? new Date(lastUpdated).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) : 'Teraz'}
+              {isRefreshing ? (
+                <RefreshCw size={11} className="animate-spin text-blue-400 shrink-0" />
+              ) : isOfflineFallback ? (
+                <WifiOff size={11} className="text-amber-300 shrink-0" />
+              ) : (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    isStaleCache
+                      ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.8)]'
+                      : 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]'
+                  }`}
+                />
+              )}
+              <span className="tabular-nums font-mono leading-none">
+                {isOfflineFallback ? `Offline • ${formattedUpdatedAt}` : isStaleCache ? `Zapis • ${formattedUpdatedAt}` : formattedUpdatedAt}
               </span>
             </button>
           )}
@@ -631,23 +673,23 @@ function HeroSectionComponent({
             : 'border-white/10 hover:border-emerald-400/30'
         }`}
       >
-        {/* Left Side: Bike Icon + Context Title + Verdict Badge */}
-        <div className="flex items-center gap-2 min-w-0">
+        {/* Left Side: Bike Icon + Schedule */}
+        <div className="flex items-center gap-1.5 min-w-0">
           <div className="w-5 h-5 rounded-md bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center shrink-0 shadow-[0_0_8px_rgba(16,185,129,0.2)]">
             <Bike size={12} className="text-emerald-400" />
           </div>
-          <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-300 truncate">
-            Rower &bull; {commuteAnalysis.contextTitle}
-          </span>
-          <span
-            className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded border leading-none shrink-0 ${commuteAnalysis.badgeBg} ${commuteAnalysis.badgeBorder} ${commuteAnalysis.badgeText}`}
-          >
-            {commuteAnalysis.overallVerdict}
+          <span className="text-[11px] font-semibold text-zinc-200 truncate tabular-nums">
+            Rower &bull; {commuteAnalysis.compactSchedule}
           </span>
         </div>
 
-        {/* Right Side: Subtle Expand Chevron */}
-        <div className="flex items-center gap-1 shrink-0 ml-2">
+        {/* Right Side: Reason Badge + Chevron */}
+        <div className="flex items-center gap-1.5 shrink-0 ml-2">
+          <span
+            className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md border leading-none shrink-0 ${commuteAnalysis.badgeBg} ${commuteAnalysis.badgeBorder} ${commuteAnalysis.badgeText}`}
+          >
+            {commuteAnalysis.compactReason}
+          </span>
           <ChevronDown
             size={13}
             className={`transition-transform duration-200 ${

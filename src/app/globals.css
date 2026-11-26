@@ -340,3 +340,40 @@ div[data-next-dev-tools] {
   isolation: isolate;
   contain: paint;
 }
+
+/* Dark theme styling for Leaflet zoom controls inside RadarModal */
+.radar-leaflet-map .leaflet-top.leaflet-left {
+  top: 12px;
+  left: 12px;
+}
+
+.radar-leaflet-map .leaflet-control-zoom {
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  border-radius: 12px !important;
+  overflow: hidden;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.45) !important;
+}
+
+.radar-leaflet-map .leaflet-control-zoom a {
+  width: 40px !important;
+  height: 40px !important;
+  line-height: 40px !important;
+  background-color: rgba(24, 24, 27, 0.95) !important;
+  color: #f4f4f5 !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+  font-size: 18px !important;
+  font-weight: 600 !important;
+}
+
+.radar-leaflet-map .leaflet-control-zoom a:last-child {
+  border-bottom: none !important;
+}
+
+.radar-leaflet-map .leaflet-control-zoom a:hover {
+  background-color: rgba(39, 39, 42, 0.98) !important;
+}
+
+.radar-leaflet-map .leaflet-control-zoom a.leaflet-disabled {
+  opacity: 0.4 !important;
+  color: #a1a1aa !important;
+}

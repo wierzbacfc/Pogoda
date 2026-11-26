@@ -4,13 +4,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair, Pause, Play, RefreshCw, X } from 'lucide-react';
-import { fetchRadarTimeline, RADAR_COVERAGE_URL, radarTileUrl, type RadarTimeline } from '@/lib/radar';
+import { fetchRadarTimeline, forecastMapTimes, forecastTileUrl, RADAR_COVERAGE_URL, radarTileUrl, type RadarTimeline } from '@/lib/radar';
 import type { City } from '@/lib/types';
 
 type TileStatus = 'loading' | 'ready' | 'error';
+type MapMode = 'forecast' | 'radar';
 
-const RADAR_LAYER_OPTIONS: L.TileLayerOptions = {
-  maxNativeZoom: 7,
+const OVERLAY_OPTIONS: L.TileLayerOptions = {
   updateWhenIdle: true,
   keepBuffer: 0,
   noWrap: true,
@@ -18,19 +18,20 @@ const RADAR_LAYER_OPTIONS: L.TileLayerOptions = {
 
 const MAP_ZOOM = 8;
 const CONTROL_STYLE = 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-zinc-900/95 text-zinc-100 transition hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-40';
+const MODE_LABELS = { forecast: 'Prognoza', radar: 'Radar' } as const;
 
 interface RadarMapProps {
   latitude: number;
   longitude: number;
+  mode: MapMode;
   tileUrl?: string;
-  reload: number;
   onTileStatus: (status: TileStatus) => void;
 }
 
-function RadarMap({ latitude, longitude, tileUrl, reload, onTileStatus }: RadarMapProps) {
+function RadarMap({ latitude, longitude, mode, tileUrl, onTileStatus }: RadarMapProps) {
   const mapNode = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const radarRef = useRef<L.TileLayer | null>(null);
+  const coverageRef = useRef<L.TileLayer | null>(null);
 
   useEffect(() => {
     if (!mapNode.current) return;
@@ -50,17 +51,9 @@ function RadarMap({ latitude, longitude, tileUrl, reload, onTileStatus }: RadarM
       updateWhenIdle: true,
       noWrap: true,
     }).addTo(map);
-    L.tileLayer(RADAR_COVERAGE_URL, { ...RADAR_LAYER_OPTIONS, opacity: 0.38, zIndex: 2 }).addTo(map);
-
-    const radar = L.tileLayer('', { ...RADAR_LAYER_OPTIONS, opacity: 0.8, zIndex: 3, className: 'radar-tiles' });
-    radarRef.current = radar;
-    let tileFailed = false;
-    radar.on('loading', () => {
-      tileFailed = false;
-      onTileStatus('loading');
+    coverageRef.current = L.tileLayer(RADAR_COVERAGE_URL, {
+      ...OVERLAY_OPTIONS, maxNativeZoom: 7, opacity: 0.38, zIndex: 2,
     });
-    radar.on('tileerror', () => { tileFailed = true; });
-    radar.on('load', () => { onTileStatus(tileFailed ? 'error' : 'ready'); });
 
     L.circleMarker(center, { radius: 7, color: '#fff', weight: 2, fillColor: '#0284c7', fillOpacity: 1, interactive: false }).addTo(map);
     const resize = new ResizeObserver(() => map.invalidateSize({ animate: false }));
@@ -68,25 +61,49 @@ function RadarMap({ latitude, longitude, tileUrl, reload, onTileStatus }: RadarM
 
     return () => {
       resize.disconnect();
-      radar.off();
       map.remove();
-      radarRef.current = null;
+      coverageRef.current = null;
       mapRef.current = null;
     };
-  }, [latitude, longitude, onTileStatus]);
+  }, [latitude, longitude]);
 
   useEffect(() => {
     const map = mapRef.current;
-    const radar = radarRef.current;
-    if (!map || !radar || !tileUrl) return;
+    if (!map || !tileUrl) return;
+    const coverage = mode === 'radar' ? coverageRef.current : null;
+    coverage?.addTo(map);
+
     onTileStatus('loading');
-    radar.setUrl(tileUrl, false);
-    if (!map.hasLayer(radar)) radar.addTo(map);
-  }, [tileUrl, reload, latitude, longitude, onTileStatus]);
+    const overlay = L.tileLayer(tileUrl, {
+      ...OVERLAY_OPTIONS,
+      maxNativeZoom: mode === 'forecast' ? 6 : 7,
+      // Białe tło prognozy przepuszcza rysunek mapy.
+      className: mode === 'forecast' ? 'mix-blend-multiply' : '',
+      opacity: 0.8,
+      zIndex: 3,
+    });
+    let tileFailed = false;
+    overlay.on('loading', () => {
+      tileFailed = false;
+      onTileStatus('loading');
+    });
+    overlay.on('tileerror', () => { tileFailed = true; });
+    overlay.on('load', () => { onTileStatus(tileFailed ? 'error' : 'ready'); });
+    overlay.addTo(map);
+
+    return () => {
+      overlay.off();
+      overlay.remove();
+    };
+  }, [mode, tileUrl, latitude, longitude, onTileStatus]);
+
+  useEffect(() => {
+    if (mode === 'forecast') coverageRef.current?.remove();
+  }, [mode]);
 
   return (
     <div className="relative isolate flex-1 min-h-0 overflow-hidden bg-zinc-800">
-      <div ref={mapNode} className="absolute inset-0" aria-label="Mapa z radarem opadów" />
+      <div ref={mapNode} className="radar-leaflet-map absolute inset-0" aria-label={mode === 'forecast' ? 'Mapa prognozy opadów' : 'Mapa radarowa opadów'} />
       <button
         type="button"
         aria-label="Wyśrodkuj mapę na mieście"
@@ -96,7 +113,7 @@ function RadarMap({ latitude, longitude, tileUrl, reload, onTileStatus }: RadarM
         <Crosshair size={18} aria-hidden="true" />
       </button>
       <a
-        className="absolute bottom-0 right-0 z-[500] bg-white/90 px-1.5 py-0.5 text-[10px] text-zinc-900 underline"
+        className="absolute bottom-0 right-0 z-[500] rounded-tl-lg border-t border-l border-white/15 bg-zinc-950/85 px-2 py-0.5 text-[10px] text-zinc-200 underline"
         href="https://www.openstreetmap.org/copyright"
         target="_blank"
         rel="noreferrer"
@@ -115,21 +132,35 @@ interface RadarModalProps {
 
 export default function RadarModal({ city, timezone, onClose }: RadarModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const [mode, setMode] = useState<MapMode>('forecast');
+  const [forecastStart, setForecastStart] = useState(() => Date.now());
+  const [forecastIndex, setForecastIndex] = useState(0);
   const [timeline, setTimeline] = useState<RadarTimeline | null>(null);
-  const [frameIndex, setFrameIndex] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [radarIndex, setRadarIndex] = useState(0);
+  const [radarLoading, setRadarLoading] = useState(true);
+  const [radarError, setRadarError] = useState<string | null>(null);
   const [tileStatus, setTileStatus] = useState<TileStatus>('loading');
   const [playing, setPlaying] = useState(false);
-  const [requestId, setRequestId] = useState(0);
+  const [radarRequest, setRadarRequest] = useState(0);
   const latitude = city.latitude;
   const longitude = city.longitude;
   const hasCoordinates = latitude !== null && longitude !== null && Number.isFinite(latitude) && Number.isFinite(longitude);
   const cityName = city.isGps ? city.subtitle || city.name : city.name;
-  const currentFrame = timeline?.frames[frameIndex];
-  const lastIndex = (timeline?.frames.length ?? 1) - 1;
-  const latestFrame = timeline?.frames[lastIndex];
-  const timeFormatter = new Intl.DateTimeFormat('pl-PL', { hour: '2-digit', minute: '2-digit', timeZone: timezone });
+  const isForecast = mode === 'forecast';
+  const frameIndex = isForecast ? forecastIndex : radarIndex;
+  const setFrameIndex = isForecast ? setForecastIndex : setRadarIndex;
+  const forecastTimes = forecastMapTimes(forecastStart);
+  const radarFrame = timeline?.frames[radarIndex];
+  const time = isForecast ? forecastTimes[frameIndex] : radarFrame?.time;
+  const lastIndex = isForecast ? forecastTimes.length - 1 : (timeline?.frames.length ?? 1) - 1;
+  const lastTime = isForecast ? forecastTimes[lastIndex] : timeline?.frames[lastIndex]?.time;
+  const loading = !isForecast && radarLoading;
+  const tileUrl = isForecast
+    ? forecastTileUrl(forecastTimes[forecastIndex], forecastStart)
+    : !loading && timeline && radarFrame ? radarTileUrl(timeline.host, radarFrame) : undefined;
+  const timeFormatter = new Intl.DateTimeFormat('pl-PL', {
+    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: timezone,
+  });
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -139,22 +170,22 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
   }, []);
 
   useEffect(() => {
-    if (!hasCoordinates) return;
+    if (!hasCoordinates || !radarRequest) return;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 12_000);
     let disposed = false;
-    setLoading(true);
-    setError(null);
+    setRadarLoading(true);
+    setRadarError(null);
 
     fetchRadarTimeline(controller.signal).then(data => {
       if (disposed) return;
       setTimeline(data);
-      setFrameIndex(data.frames.length - 1);
+      setRadarIndex(data.frames.length - 1);
     }).catch(() => {
-      if (!disposed) setError(navigator.onLine ? 'Nie udało się pobrać obrazów radarowych.' : 'Radar wymaga połączenia z internetem.');
+      if (!disposed) setRadarError(navigator.onLine ? 'Nie udało się pobrać obrazów radarowych.' : 'Radar wymaga połączenia z internetem.');
     }).finally(() => {
       window.clearTimeout(timeout);
-      if (!disposed) setLoading(false);
+      if (!disposed) setRadarLoading(false);
     });
 
     return () => {
@@ -162,7 +193,7 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [requestId, hasCoordinates]);
+  }, [radarRequest, hasCoordinates]);
 
   useEffect(() => {
     if (!playing || loading || tileStatus === 'loading') return;
@@ -171,12 +202,32 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
       else setFrameIndex(frameIndex + 1);
     }, 950);
     return () => window.clearTimeout(timer);
-  }, [playing, loading, frameIndex, lastIndex, tileStatus]);
+  }, [playing, loading, frameIndex, lastIndex, setFrameIndex, tileStatus]);
 
-  const currentTime = currentFrame ? timeFormatter.format(currentFrame.time * 1000) : '';
-  const latestTime = latestFrame ? timeFormatter.format(latestFrame.time * 1000) : '';
+  function selectMode(nextMode: MapMode) {
+    if (nextMode === mode) return;
+    setPlaying(false);
+    if (nextMode === 'radar' && !radarRequest) setRadarRequest(1);
+    setMode(nextMode);
+  }
+
+  function refreshMap() {
+    setPlaying(false);
+    if (isForecast) {
+      setForecastStart(Date.now());
+      setForecastIndex(0);
+    } else {
+      setRadarRequest(id => id + 1);
+    }
+  }
+
+  const currentTime = time !== undefined ? timeFormatter.format(time * 1000) : '';
+  const endTime = lastTime !== undefined ? timeFormatter.format(lastTime * 1000) : '';
+  const tileError = tileStatus === 'error' && (isForecast
+    ? 'Nie udało się wczytać całej mapy prognozy.'
+    : 'Nie udało się wczytać części obrazu radarowego.');
   const status = !hasCoordinates ? 'Brak współrzędnych dla tego miasta.'
-    : error ?? (loading ? 'Pobieranie radaru…' : tileStatus === 'error' ? 'Nie udało się wczytać części obrazu radarowego.' : null);
+    : isForecast ? tileError : radarError ?? (loading ? 'Pobieranie radaru…' : tileError);
 
   return (
     <dialog
@@ -189,20 +240,20 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
       <div className="flex h-[84dvh] max-h-[700px] min-h-0 flex-col">
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
           <div className="min-w-0">
-            <h2 id="radar-title" className="text-base font-bold">Radar opadów</h2>
+            <h2 id="radar-title" className="text-base font-bold">Mapa opadów</h2>
             <p className="truncate text-xs text-zinc-300">{cityName}</p>
           </div>
           <div className="flex gap-2">
             <button
               type="button"
-              aria-label="Odśwież radar"
+              aria-label="Odśwież mapę opadów"
               disabled={loading || !hasCoordinates}
-              onClick={() => { setPlaying(false); setRequestId(id => id + 1); }}
+              onClick={refreshMap}
               className={CONTROL_STYLE}
             >
               <RefreshCw size={17} aria-hidden="true" />
             </button>
-            <button type="button" aria-label="Zamknij radar" onClick={onClose} className={CONTROL_STYLE}>
+            <button type="button" aria-label="Zamknij mapę opadów" onClick={onClose} className={CONTROL_STYLE}>
               <X size={19} aria-hidden="true" />
             </button>
           </div>
@@ -212,19 +263,34 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
           <RadarMap
             latitude={latitude}
             longitude={longitude}
-            tileUrl={timeline && currentFrame ? radarTileUrl(timeline.host, currentFrame) : undefined}
-            reload={requestId}
+            mode={mode}
+            tileUrl={tileUrl}
             onTileStatus={setTileStatus}
           />
         )}
 
         <footer className="shrink-0 space-y-2 border-t border-white/10 px-4 py-3">
+          {hasCoordinates && (
+            <div role="group" aria-label="Rodzaj mapy opadów" className="flex gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+              {(['forecast', 'radar'] as const).map(option => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={mode === option}
+                  onClick={() => selectMode(option)}
+                  className="flex-1 rounded-lg px-2 py-1.5 text-sm font-semibold text-zinc-300 focus-visible:outline-2 focus-visible:outline-sky-400 aria-pressed:bg-sky-400/20 aria-pressed:text-sky-100"
+                >
+                  {MODE_LABELS[option]}
+                </button>
+              ))}
+            </div>
+          )}
           {status && <p role="status" className="text-xs text-zinc-200">{status}</p>}
-          {currentFrame && latestFrame && (
+          {hasCoordinates && time !== undefined && (
             <>
               <div className="flex flex-wrap justify-between gap-1 text-xs tabular-nums">
-                <span>Obraz <time dateTime={new Date(currentFrame.time * 1000).toISOString()} className="font-bold">{currentTime}</time></span>
-                <span className="text-zinc-300">Najnowszy obraz {latestTime}</span>
+                <span>{isForecast ? 'Prognoza' : 'Obraz'} <time dateTime={new Date(time * 1000).toISOString()} className="font-bold">{currentTime}</time></span>
+                <span className="text-zinc-300">{isForecast ? 'Do' : 'Najnowszy obraz'} {endTime}</span>
               </div>
               <div className="flex items-center gap-3">
                 <button
@@ -244,7 +310,7 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
                   min={0}
                   max={lastIndex}
                   value={frameIndex}
-                  aria-label="Godzina obrazu radarowego"
+                  aria-label={isForecast ? 'Godzina prognozy opadów' : 'Godzina obrazu radarowego'}
                   aria-valuetext={currentTime}
                   disabled={loading || lastIndex < 1}
                   onChange={event => { setPlaying(false); setFrameIndex(Number(event.currentTarget.value)); }}
@@ -253,10 +319,31 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
               </div>
             </>
           )}
-          <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-[11px] text-zinc-300">
-            {hasCoordinates && <span>Ciemny obszar oznacza brak zasięgu</span>}
-            <a className="underline underline-offset-2" href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">Dane radarowe RainViewer</a>
-          </div>
+          {hasCoordinates && (
+            <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-300">
+              {isForecast ? (
+                <>
+                  <div role="img" aria-label="Skala natężenia opadów od 0 do 64 mm/h" className="min-w-0 max-w-56 flex-1 tabular-nums">
+                    {/* Kolory według legendy mapy opadów WeatherAPI.com; nieliniowy podział uwydatnia słabe i umiarkowane opady (0–16 mm/h). */}
+                    <div className="h-2 rounded-full border border-white/10" style={{ background: 'linear-gradient(to right, #eff6ff 0%, #50aaff 25%, #329bff 45%, #008cff 65%, #ffc800 83%, #ff5000 100%)' }} />
+                    <div className="relative mt-0.5 h-3.5 text-[10px] text-zinc-300">
+                      <span className="absolute left-0">0</span>
+                      <span className="absolute left-[25%] -translate-x-1/2">4</span>
+                      <span className="absolute left-[45%] -translate-x-1/2">8</span>
+                      <span className="absolute left-[65%] -translate-x-1/2">16</span>
+                      <span className="absolute right-0">64 mm/h</span>
+                    </div>
+                  </div>
+                  <a className="underline underline-offset-2" href="https://www.weatherapi.com/docs/weather-maps/" target="_blank" rel="noreferrer">WeatherAPI.com</a>
+                </>
+              ) : (
+                <>
+                  <span>Ciemny obszar oznacza brak zasięgu</span>
+                  <a className="underline underline-offset-2" href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">RainViewer</a>
+                </>
+              )}
+            </div>
+          )}
         </footer>
       </div>
     </dialog>

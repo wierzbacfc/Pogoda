@@ -3,8 +3,8 @@
 import { HourlyData } from '@/lib/types';
 import { formatPrecipitationProbability, formatTemp, formatTime, getDateKeyFromHour } from '@/lib/utils';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
-import { Clock, Droplets, Maximize2 } from 'lucide-react';
-import React, { useEffect, useId, useMemo, useRef } from 'react';
+import { Clock, ChevronDown, ChevronUp, Droplets, Maximize2 } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 interface HourlyForecastProps {
   hourlyData: HourlyData;
@@ -16,6 +16,7 @@ function HourlyForecastComponent({ hourlyData, currentIdx, onOpenLandscape }: Ho
   const probabilityGradientId = useId();
   const scrollViewport = useRef<HTMLDivElement>(null);
   const scrollIndicator = useRef<HTMLDivElement>(null);
+  const [showDryChart, setShowDryChart] = useState(false);
 
   const items = useMemo(() => {
     const arr = [];
@@ -105,7 +106,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
     for (let i = currentIdx; i < sliceEnd; i++) {
       const prob = hourlyData.precipitation_probability?.[i] ?? null;
       const amount = hourlyData.precipitation?.[i] || 0;
-      if ((prob ?? 0) >= 15 || amount >= 0.1) hasRain = true;
+      if ((prob ?? 0) >= 15 || amount > 0) hasRain = true;
       if (amount > maxRain) maxRain = amount;
       data.push({
         time: formatTime(hourlyData.time[i]),
@@ -114,7 +115,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
       });
     }
 
-    return { data, maxRain, hasRain };
+    return { data, maxRain, hasRain, hasMissingProb: data.some(col => col.prob === null) };
   }, [hourlyData, currentIdx]);
 
   return (
@@ -213,9 +214,28 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
         <div className="h-full rounded-full bg-blue-300/70" />
       </div>
 
-      {/* Hybrid Precipitation Chart: Permanently visible with smooth spline curve and mm bars */}
+      {/* Hybrid Precipitation Chart: Compact single-line summary when dry, full chart when rain is expected or expanded */}
       <div className="pt-2 border-t border-white/5 animate-in fade-in duration-300">
-        {/* Chart Card */}
+        {!next12Precip.hasRain && !showDryChart ? (
+          <button
+            type="button"
+            onClick={() => setShowDryChart(true)}
+            aria-expanded={false}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-black/15 hover:bg-black/25 border border-white/10 text-left transition-all cursor-pointer active:scale-[0.99]"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Droplets size={13} className="text-zinc-400 shrink-0" />
+              <span className="text-[11px] font-medium text-zinc-200 truncate">
+                Brak opadów przez najbliższe 12 h
+              </span>
+            </div>
+            <span className="text-[10px] font-semibold text-zinc-400 shrink-0 flex items-center gap-1">
+              Wykres
+              <ChevronDown size={12} />
+            </span>
+          </button>
+        ) : (
+        /* Chart Card */
         <div className="bg-black/15 border border-white/10 rounded-2xl p-2 flex flex-col gap-1.5 relative overflow-hidden">
           {/* Main Visualizer Area (SVG + Overlayed Bars) */}
           <div className="relative h-20 w-full">
@@ -325,7 +345,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                     ? col.amount.toFixed(1)
                     : (col.prob ?? 0) >= 20
                     ? '0'
-                    : '-';
+                    : '·';
 
                   return (
                     <div key={idx} className="flex flex-col items-center justify-end h-full gap-0.5">
@@ -381,16 +401,30 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
               <span className="w-2.5 h-2 rounded-xs bg-blue-500/60 border border-blue-400/40 inline-block" />
               <span>Ilość opadów (mm/h)</span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-3.5 h-0.5 rounded-full bg-cyan-400 shadow-[0_0_4px_rgba(34,211,238,0.8)] inline-block" />
-              <span>Szansa opadów (%)</span>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="w-3.5 h-0.5 rounded-full bg-cyan-400 shadow-[0_0_4px_rgba(34,211,238,0.8)] inline-block" />
+                <span>Szansa opadów (%)</span>
+              </div>
+              {!next12Precip.hasRain && (
+                <button
+                  type="button"
+                  onClick={() => setShowDryChart(false)}
+                  aria-expanded={true}
+                  className="text-[10px] font-semibold text-zinc-300 hover:text-white flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-white/5 hover:bg-white/10 cursor-pointer"
+                >
+                  Zwiń
+                  <ChevronUp size={11} />
+                </button>
+              )}
             </div>
           </div>
 
-          {next12Precip.data.some(col => col.prob === null) && (
+          {next12Precip.hasMissingProb && (
             <p className="text-[11px] text-zinc-300">Przerwa na linii oznacza brak danych o szansie opadów.</p>
           )}
         </div>
+        )}
       </div>
     </div>
   );
