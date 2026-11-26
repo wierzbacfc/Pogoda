@@ -4,108 +4,74 @@ import React, { useState, useEffect } from 'react';
 import { RefreshCw, Sparkles, X } from 'lucide-react';
 
 export function UpdatePrompt() {
-  const [updateAvailable, setUpdateAvailable] = useState(false);
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    if (process.env.NODE_ENV !== 'production' || !('serviceWorker' in navigator)) {
       return;
     }
 
-    // Determine correct relative path to sw.js based on window.location
-    let swPath = (window.location.pathname.endsWith('/')
-      ? window.location.pathname
-      : window.location.pathname + '/') + 'sw.js';
-    if (swPath.indexOf('.html') !== -1) {
-      swPath = swPath.substring(0, swPath.lastIndexOf('/') + 1) + 'sw.js';
-    }
+    const serviceWorker = navigator.serviceWorker;
+    const swPath = `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/sw.js`;
+    let hasController = Boolean(serviceWorker.controller);
+    let disposed = false;
+    let registration: ServiceWorkerRegistration | undefined;
+    let installingWorker: ServiceWorker | null = null;
+    let intervalId: ReturnType<typeof setInterval> | undefined;
 
-    let refreshing = false;
     const handleControllerChange = () => {
-      if (!refreshing) {
-        refreshing = true;
-        window.location.reload();
+      if (!serviceWorker.controller) return;
+      if (hasController) window.location.reload();
+      hasController = true;
+    };
+    const showWaitingWorker = () => {
+      if (serviceWorker.controller) {
+        const waiting = registration?.waiting ?? (installingWorker?.state === 'installed' ? installingWorker : null);
+        if (waiting) setWaitingWorker(waiting);
       }
     };
-    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
-
-    const onUpdateFound = (reg: ServiceWorkerRegistration) => {
-      const newWorker = reg.installing;
-      if (!newWorker) return;
-      newWorker.addEventListener('statechange', () => {
-        // When installed AND another SW is already controlling the page, an update is ready!
-        if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-          setWaitingWorker(newWorker);
-          setUpdateAvailable(true);
-        }
-      });
+    const onUpdateFound = () => {
+      installingWorker?.removeEventListener('statechange', showWaitingWorker);
+      installingWorker = registration?.installing ?? null;
+      installingWorker?.addEventListener('statechange', showWaitingWorker);
+    };
+    const checkForUpdate = () => registration?.update().catch(() => {});
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') checkForUpdate();
     };
 
-    navigator.serviceWorker.register(swPath).then((reg) => {
-      // 1. If a worker is already waiting in background
-      if (reg.waiting && navigator.serviceWorker.controller) {
-        setWaitingWorker(reg.waiting);
-        setUpdateAvailable(true);
-      }
-
-      // 2. Listen for newly discovered updates
-      reg.addEventListener('updatefound', () => onUpdateFound(reg));
-
-      // 3. Immediately trigger a background check on mount
-      try {
-        reg.update().catch(() => {});
-      } catch {
-        // ignore
-      }
-
-      // 4. Periodically check for updates (every 5 minutes)
-      const intervalId = setInterval(() => {
-        try {
-          reg.update().catch(() => {});
-        } catch {
-          // ignore
-        }
-      }, 5 * 60 * 1000);
-
-      // 5. Check whenever user switches back to the app/tab
-      const handleVisibilityChange = () => {
-        if (document.visibilityState === 'visible') {
-          try {
-            reg.update().catch(() => {});
-          } catch {
-            // ignore
-          }
-        }
-      };
+    serviceWorker.addEventListener('controllerchange', handleControllerChange);
+    serviceWorker.register(swPath, { updateViaCache: 'none' }).then(reg => {
+      if (disposed) return;
+      registration = reg;
+      registration.addEventListener('updatefound', onUpdateFound);
+      onUpdateFound();
+      showWaitingWorker();
+      intervalId = setInterval(checkForUpdate, 5 * 60 * 1000);
       document.addEventListener('visibilitychange', handleVisibilityChange);
-
-      return () => {
-        clearInterval(intervalId);
-        document.removeEventListener('visibilitychange', handleVisibilityChange);
-      };
     }).catch((err) => {
       console.warn('SW registration warning:', err);
     });
 
     return () => {
-      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+      disposed = true;
+      clearInterval(intervalId);
+      installingWorker?.removeEventListener('statechange', showWaitingWorker);
+      registration?.removeEventListener('updatefound', onUpdateFound);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      serviceWorker.removeEventListener('controllerchange', handleControllerChange);
     };
   }, []);
 
   const handleUpdate = () => {
+    if (!waitingWorker) return;
     setIsUpdating(true);
-    if (waitingWorker) {
-      waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-    } else if (navigator.serviceWorker.controller) {
-      navigator.serviceWorker.controller.postMessage({ type: 'SKIP_WAITING' });
-    } else {
-      window.location.reload();
-    }
+    waitingWorker.postMessage({ type: 'SKIP_WAITING' });
   };
 
-  if (!updateAvailable || dismissed) {
+  if (!waitingWorker || dismissed) {
     return null;
   }
 

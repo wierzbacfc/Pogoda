@@ -1,21 +1,12 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { fetchWeatherData, fetchAirQuality } from '@/lib/api';
+import { fetchWeatherData, fetchAirQuality, prepareWeatherData } from '@/lib/api';
 import { gpsDistance } from '@/lib/utils';
-import { refineDailyWeatherCodes, refineHourlyWeatherData } from '@/lib/weather-codes';
 import type { City, WeatherResult } from '@/lib/types';
 
 const CACHE_TTL = 600_000; // 10 minutes
-
-function sanitizeCachedData(data: any) {
-  if (data?.hourly?.time?.length > 0) {
-    refineHourlyWeatherData(data.hourly);
-    if (data?.daily) {
-      data.daily.weathercode = refineDailyWeatherCodes(data.hourly, data.daily);
-    }
-  }
-}
+const WEATHER_CACHE_VERSION = 2;
 
 function loadInitialWeatherCache(cities: City[]): Map<string | number, WeatherResult> {
   const map = new Map<string | number, WeatherResult>();
@@ -29,7 +20,7 @@ function loadInitialWeatherCache(cities: City[]): Map<string | number, WeatherRe
       if (cached) {
         try {
           const parsed = JSON.parse(cached);
-          sanitizeCachedData(parsed.data);
+          parsed.data = prepareWeatherData(parsed.data);
           if (parsed.data && parsed.data.hourly?.time?.length > 0) {
             map.set(city.id, {
               hourly: parsed.data.hourly,
@@ -60,7 +51,7 @@ function loadInitialWeatherCache(cities: City[]): Map<string | number, WeatherRe
           if (cached) {
             try {
               const parsed = JSON.parse(cached);
-              sanitizeCachedData(parsed.data);
+              parsed.data = prepareWeatherData(parsed.data);
               if (parsed.data && parsed.data.hourly?.time?.length > 0) {
                 map.set(cityId, {
                   hourly: parsed.data.hourly,
@@ -112,11 +103,11 @@ export function useWeatherData(cities: City[], gpsCoordsReady: boolean) {
       const cached = localStorage.getItem(cacheKey);
       if (cached) {
         const parsed = JSON.parse(cached);
-        sanitizeCachedData(parsed.data);
+        parsed.data = prepareWeatherData(parsed.data);
         // Zawsze pokazujemy dane z cache od razu, by przyspieszyć start aplikacji
         if (parsed.data && parsed.data.hourly?.time?.length > 0) {
           const fetchedAt = parsed.timestamp || 0;
-          const isFresh = (Date.now() - fetchedAt) < CACHE_TTL;
+          const isFresh = parsed.version === WEATHER_CACHE_VERSION && (Date.now() - fetchedAt) < CACHE_TTL;
           const result: WeatherResult = {
             hourly: parsed.data.hourly,
             daily: parsed.data.daily,
@@ -168,6 +159,7 @@ export function useWeatherData(cities: City[], gpsCoordsReady: boolean) {
       // Save to cache
       try {
         const cachePayload = {
+          version: WEATHER_CACHE_VERSION,
           data,
           airQuality: airQuality || undefined,
           timestamp: Date.now(),
@@ -190,13 +182,14 @@ export function useWeatherData(cities: City[], gpsCoordsReady: boolean) {
         const cached = localStorage.getItem(cacheKey);
         if (cached) {
           const parsed = JSON.parse(cached);
-          sanitizeCachedData(parsed.data);
+          parsed.data = prepareWeatherData(parsed.data);
           if (parsed.data && parsed.data.hourly?.time?.length > 0) {
             const result: WeatherResult = {
               hourly: parsed.data.hourly,
               daily: parsed.data.daily,
               timezone: parsed.data.timezone,
               utc_offset_seconds: parsed.data.utc_offset_seconds,
+              airQuality: parsed.airQuality || undefined,
               meta: {
                 fetchedAt: parsed.timestamp || 0,
                 fromCache: true,
@@ -260,7 +253,7 @@ export function useWeatherData(cities: City[], gpsCoordsReady: boolean) {
           if (cached) {
             try {
               const parsed = JSON.parse(cached);
-              sanitizeCachedData(parsed.data);
+              parsed.data = prepareWeatherData(parsed.data);
               if (parsed.data?.hourly?.time?.length > 0) {
                 nextMap.set(city.id, {
                   hourly: parsed.data.hourly,

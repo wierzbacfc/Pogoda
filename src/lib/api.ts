@@ -5,6 +5,41 @@ const GEO_BASE = 'https://geocoding-api.open-meteo.com/v1';
 const WEATHER_BASE = 'https://api.open-meteo.com/v1';
 const AIR_QUALITY_BASE = 'https://air-quality-api.open-meteo.com/v1';
 
+function limitForecast<T extends { time: string[] }>(series: T, length: number): T {
+  if (length < 0 || length >= series.time.length) return series;
+  return Object.fromEntries(Object.entries(series).map(([key, values]) => [
+    key, Array.isArray(values) ? values.slice(0, length) : values,
+  ])) as T;
+}
+
+function trimMissingForecast<T extends { time: string[] }>(series: T, ...required: number[][]): T {
+  const firstMissing = series.time.findIndex((_, index) =>
+    required.some(values => !Number.isFinite(values?.[index])),
+  );
+  return limitForecast(series, firstMissing);
+}
+
+export function prepareWeatherData(data: OpenMeteoResponse | null | undefined): OpenMeteoResponse | null {
+  if (!data?.hourly?.time?.length || !data.daily?.time?.length) return null;
+
+  // Older offline data can include whole days with missing values after the model horizon.
+  const lastDayWithData = trimMissingForecast(data.daily, data.daily.temperature_2m_min, data.daily.temperature_2m_max, data.daily.precipitation_sum);
+  const lastDailyDate = lastDayWithData.time.at(-1);
+  if (!lastDailyDate) return null;
+
+  const hourlyWithinDailyRange = limitForecast(data.hourly, data.hourly.time.findIndex(time => time.slice(0, 10) > lastDailyDate));
+  const hourly = trimMissingForecast(hourlyWithinDailyRange, data.hourly.temperature_2m, data.hourly.precipitation);
+  const lastHourlyDate = hourly.time.at(-1)?.slice(0, 10);
+  if (!lastHourlyDate) return null;
+
+  const daily = limitForecast(lastDayWithData, lastDayWithData.time.findIndex(date => date > lastHourlyDate));
+  if (!hourly.time.length || !daily.time.length) return null;
+
+  refineHourlyWeatherData(hourly);
+  daily.weathercode = refineDailyWeatherCodes(hourly, daily);
+  return { ...data, hourly, daily };
+}
+
 export async function searchCity(query: string): Promise<GeocodingResult[]> {
   if (!query || query.length < 2) return [];
   
@@ -36,26 +71,16 @@ export async function fetchWeatherData(lat: number, lon: number): Promise<OpenMe
     'daily',
     'weathercode,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,precipitation_probability_max,windspeed_10m_max,winddirection_10m_dominant,sunrise,sunset,uv_index_max'
   );
-  url.searchParams.append('models', 'dwd_icon');
   url.searchParams.append('timezone', 'auto');
+  // The default model selection spans the full 14-day view plus a day buffer.
   url.searchParams.append('forecast_days', '15');
   url.searchParams.append('wind_speed_unit', 'kmh');
   
-  let res = await fetch(url.toString());
-  // Fallback do modelu domyślnego w razie problemów z dwd_icon
-  if (!res.ok && url.searchParams.has('models')) {
-    url.searchParams.delete('models');
-    res = await fetch(url.toString());
-  }
-  if (!res.ok) {
-    throw new Error('Failed to fetch weather data');
-  }
+  const res = await fetch(url.toString());
+  if (!res.ok) throw new Error('Nie udało się pobrać prognozy');
 
-  const data: OpenMeteoResponse = await res.json();
-  if (data.hourly && data.daily) {
-    refineHourlyWeatherData(data.hourly);
-    data.daily.weathercode = refineDailyWeatherCodes(data.hourly, data.daily);
-  }
+  const data = prepareWeatherData(await res.json());
+  if (!data) throw new Error('Brak danych pogodowych');
   return data;
 }
 

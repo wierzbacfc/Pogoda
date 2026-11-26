@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { City, HourlyData, DailyData, AirQualityData } from '@/lib/types';
-import { formatTemp, getWeatherStoryline, getWindDirectionDetails, getAqiStatus, getWindColorTheme } from '@/lib/utils';
+import { formatTemp, formatAirQualityValue, formatPrecipitationProbability, getWeatherStoryline, getWindDirectionDetails, getAqiStatus, getWindColorTheme } from '@/lib/utils';
 import { getWeatherInfo } from '@/lib/weather-codes';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import {
@@ -173,41 +173,24 @@ function HeroSectionComponent({
   })();
 
   // Air Quality metrics & 12h forecast
-  const aqiValue = airQuality?.european_aqi ?? 34;
+  const aqiValue = airQuality?.european_aqi ?? null;
   const aqiStatus = getAqiStatus(aqiValue);
-  const pm10 = airQuality?.pm10 ? `${Math.round(airQuality.pm10)}` : '18';
-  const pm25 = airQuality?.pm2_5 ? `${Math.round(airQuality.pm2_5)}` : '8';
+  const pm10 = formatAirQualityValue(airQuality?.pm10);
+  const pm25 = formatAirQualityValue(airQuality?.pm2_5);
 
-  // 12-hour AQI trend micro-bars
-  const next12Aqi = (() => {
-    if (airQuality?.hourly?.european_aqi && airQuality.hourly.european_aqi.length > 0) {
-      return airQuality.hourly.european_aqi.slice(0, 12).map((val, i) => {
-        let hourLabel = `+${i}`;
-        if (i === 0) {
-          hourLabel = 'Ter';
-        } else if (airQuality.hourly?.time?.[i]) {
-          const raw = airQuality.hourly.time[i];
-          hourLabel = raw.length >= 13 ? raw.slice(11, 13) : `+${i}`;
-        }
-        return {
-          val: Math.round(val),
-          hour: hourLabel,
-        };
-      });
-    }
-    const base = aqiValue || 34;
-    return Array.from({ length: 12 }).map((_, i) => ({
-      val: Math.round(Math.max(10, base + Math.sin(i * 0.5) * 6)),
-      hour: i === 0 ? 'Ter' : `+${i}`,
-    }));
-  })();
-
-  const firstAqi = next12Aqi[0]?.val ?? aqiValue;
-  const lastAqi = next12Aqi[next12Aqi.length - 1]?.val ?? aqiValue;
-  const aqiTrend = lastAqi <= firstAqi - 3
-    ? { label: '↘ Poprawa', color: 'text-emerald-400' }
-    : lastAqi >= firstAqi + 3
-    ? { label: '↗ Pogorszenie', color: 'text-amber-400' }
+  const aqiForecast = airQuality?.hourly;
+  const currentHour = hourlyData.time[currentIdx];
+  const aqiByTime = new Map(aqiForecast?.time?.map((time, index) => [time, aqiForecast.european_aqi?.[index]]));
+  const next12Aqi = hourlyData.time.slice(currentIdx, currentIdx + 12).map(time => ({
+    value: aqiByTime.get(time) ?? null,
+    hour: time === currentHour ? 'Ter' : time.slice(11, 13),
+  }));
+  const hasAqiForecast = next12Aqi.some(item => item.value !== null);
+  const firstAqi = next12Aqi[0]?.value;
+  const lastAqi = next12Aqi.at(-1)?.value;
+  const aqiTrend = next12Aqi.length < 2 || firstAqi == null || lastAqi == null ? null
+    : lastAqi <= firstAqi - 3 ? { label: '↘ Poprawa', color: 'text-emerald-400' }
+    : lastAqi >= firstAqi + 3 ? { label: '↗ Pogorszenie', color: 'text-amber-400' }
     : { label: '→ Stabilna', color: 'text-cyan-400' };
 
   // Commute Windows Analysis (6:00-9:00 & 14:00-17:00)
@@ -391,7 +374,7 @@ function HeroSectionComponent({
             }}
           >
             <span className="text-sm font-black text-white leading-none">
-              {Math.round(aqiValue)}
+              {formatAirQualityValue(aqiValue)}
             </span>
             <span className="text-[7px] font-bold text-zinc-400 uppercase tracking-wider mt-0.5">
               AQI
@@ -451,7 +434,7 @@ function HeroSectionComponent({
                     ? `${windTheme.badgeBg} ${windTheme.badgeBorder} ${windTheme.textColor}`
                     : 'bg-white/10 text-zinc-300 border-white/10'
                 }`}>
-                  {expandedCard === 'wind' ? `${Math.round(windSpeed)} km/h • ${windTheme.levelLabel}` : `AQI ${Math.round(aqiValue)} • ${aqiStatus.label}`}
+                  {expandedCard === 'wind' ? `${Math.round(windSpeed)} km/h • ${windTheme.levelLabel}` : aqiValue === null ? aqiStatus.label : `AQI ${Math.round(aqiValue)} • ${aqiStatus.label}`}
                 </span>
               </div>
               <button
@@ -567,54 +550,61 @@ function HeroSectionComponent({
                 <div className="p-3 rounded-xl bg-white/[0.04] border border-white/5 flex flex-col gap-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-white">Prognoza indeksu AQI na 12 godzin</span>
-                    <span className={`font-bold text-xs ${aqiTrend.color}`}>{aqiTrend.label}</span>
+                    {aqiTrend && <span className={`font-bold text-xs ${aqiTrend.color}`}>{aqiTrend.label}</span>}
                   </div>
 
-                  {/* 12-bar chart with values and hours */}
-                  <div className="grid grid-cols-12 gap-1 items-end h-16 w-full pt-4 pb-1">
-                    {next12Aqi.map((item, idx) => {
-                      const barH = Math.max(25, Math.min(100, (item.val / 80) * 100));
-                      const barColor = item.val <= 20
-                        ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.4)]'
-                        : item.val <= 40
-                        ? 'bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.4)]'
-                        : item.val <= 60
-                        ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.4)]'
-                        : 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.4)]';
+                  {hasAqiForecast ? (
+                    <>
+                      {/* 12-bar chart with values and hours */}
+                      <div className="grid grid-cols-12 gap-1 items-end h-16 w-full pt-4 pb-1">
+                        {next12Aqi.map((item, idx) => {
+                          if (item.value === null) {
+                            return <span key={idx} className="text-center text-[9px] text-zinc-400" title="Brak prognozy AQI">—</span>;
+                          }
+                          const barH = Math.max(25, Math.min(100, (item.value / 80) * 100));
+                          const barColor = item.value <= 20
+                            ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.4)]'
+                            : item.value <= 40
+                            ? 'bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.4)]'
+                            : item.value <= 60
+                            ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.4)]'
+                            : 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.4)]';
 
-                      return (
-                        <div key={idx} className="flex flex-col items-center h-full justify-end group">
-                          <span className="text-[9px] text-zinc-400 font-mono mb-1 leading-none">{item.val}</span>
-                          <div
-                            className={`w-full rounded-t-sm transition-all ${barColor}`}
-                            style={{ height: `${barH}%`, opacity: idx === 0 ? 1 : 0.85 }}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
+                          return (
+                            <div key={idx} className="flex flex-col items-center h-full justify-end group">
+                              <span className="text-[9px] text-zinc-400 font-mono mb-1 leading-none">{Math.round(item.value)}</span>
+                              <div
+                                className={`w-full rounded-t-sm transition-all ${barColor}`}
+                                style={{ height: `${barH}%`, opacity: idx === 0 ? 1 : 0.85 }}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
 
-                  {/* Hours row */}
-                  <div className="grid grid-cols-12 gap-1 text-[8px] text-zinc-500 font-mono text-center border-t border-white/5 pt-1">
-                    {next12Aqi.map((item, idx) => (
-                      <span key={idx} className="leading-none">
-                        {item.hour}
-                      </span>
-                    ))}
-                  </div>
+                      {/* Hours row */}
+                      <div className="grid grid-cols-12 gap-1 text-[8px] text-zinc-500 font-mono text-center border-t border-white/5 pt-1">
+                        {next12Aqi.map((item, idx) => (
+                          <span key={idx} className="leading-none">
+                            {item.hour}
+                          </span>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-zinc-400">Brak prognozy AQI</p>
+                  )}
                 </div>
 
                 {/* Pollutants + Health Advice */}
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/5 flex flex-col">
                     <span className="text-[10px] text-zinc-400 uppercase font-bold">Pył PM2.5</span>
-                    <span className="text-sm font-bold text-white mt-0.5">{pm25} µg/m³</span>
-                    <span className="text-[9px] text-zinc-500 mt-0.5">Norma WHO: 15 µg/m³</span>
+                    <span className="text-sm font-bold text-white mt-0.5">{formatAirQualityValue(airQuality?.pm2_5, 'µg/m³')}</span>
                   </div>
                   <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/5 flex flex-col">
                     <span className="text-[10px] text-zinc-400 uppercase font-bold">Pył PM10</span>
-                    <span className="text-sm font-bold text-white mt-0.5">{pm10} µg/m³</span>
-                    <span className="text-[9px] text-zinc-500 mt-0.5">Norma WHO: 45 µg/m³</span>
+                    <span className="text-sm font-bold text-white mt-0.5">{formatAirQualityValue(airQuality?.pm10, 'µg/m³')}</span>
                   </div>
                 </div>
 
@@ -742,7 +732,7 @@ function HeroSectionComponent({
                           ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/30'
                           : 'bg-white/[0.02] text-zinc-400 border border-white/5'
                       }`}
-                      title={`Opady: ${h.precipitation} mm, szansa: ${h.precipProb}%`}
+                      title={`Opady: ${h.precipitation} mm, szansa: ${formatPrecipitationProbability(h.precipProb)}`}
                     >
                       <Droplets size={7} className={h.precipitation > 0 ? 'text-cyan-300 shrink-0' : 'text-zinc-500 shrink-0'} />
                       <span>
@@ -820,7 +810,7 @@ function HeroSectionComponent({
                                 ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/30'
                                 : 'bg-white/[0.02] text-zinc-400 border border-white/5'
                             }`}
-                            title={`Opady: ${h.precipitation} mm, szansa: ${h.precipProb}%`}
+                            title={`Opady: ${h.precipitation} mm, szansa: ${formatPrecipitationProbability(h.precipProb)}`}
                           >
                             <Droplets size={7} className={h.precipitation > 0 ? 'text-cyan-300 shrink-0' : 'text-zinc-500 shrink-0'} />
                             <span>

@@ -5,7 +5,7 @@ import { HourlyData } from '@/lib/types';
 import { ArrowUp, X, Droplets, Wind, Cloud, Gauge, Sun } from 'lucide-react';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import { getWeatherInfo } from '@/lib/weather-codes';
-import { getCloudCoverInfo, degreesToCardinal } from '@/lib/utils';
+import { formatPrecipitationProbability, getCloudCoverInfo, degreesToCardinal } from '@/lib/utils';
 
 interface DayDetailChartProps {
   dateStr: string;
@@ -126,7 +126,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
           isDay: hourlyData.is_day[i] === 1,
           cloudCover: Math.round(hourlyData.cloudcover?.[i] ?? 0),
           precipAmount: hourlyData.precipitation?.[i] ?? 0,
-          precipProb: hourlyData.precipitation_probability?.[i] ?? 0,
+          precipProb: hourlyData.precipitation_probability?.[i] ?? null,
           windSpeed: Math.round(hourlyData.windspeed_10m?.[i] ?? 0),
           windDir: Math.round(hourlyData.winddirection_10m?.[i] ?? 0),
           windGusts: Math.round(hourlyData.windgusts_10m?.[i] ?? hourlyData.windspeed_10m?.[i] ?? 0),
@@ -737,7 +737,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                   {activeHour.precipAmount > 0 ? `${activeHour.precipAmount.toFixed(1)} mm` : '0.0 mm'}
                 </span>
                 <span className="text-[7.5px] text-cyan-300/90 font-medium truncate leading-none tabular-nums">
-                  {activeHour.precipProb}% szans
+                  {activeHour.precipProb === null ? 'Brak danych o szansie' : `${formatPrecipitationProbability(activeHour.precipProb)} szans`}
                 </span>
               </div>
 
@@ -1052,10 +1052,10 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                   : 0;
                 // Width scales dynamically with probability % (chance of rain)
                 // 15% -> 5px, 50% -> 11px, 85% -> 18px, 100% -> 21px
-                const barWidth = Math.max(4, Math.min(21, Math.round((h.precipProb / 100) * 17) + 4));
+                const barWidth = Math.max(4, Math.min(21, Math.round(((h.precipProb ?? 0) / 100) * 17) + 4));
 
                 return (
-                  <div key={idx} className="flex flex-col items-center justify-end h-full">
+                  <div key={idx} className="flex flex-col items-center justify-end h-full" title={h.precipProb === null ? 'Brak danych o szansie opadów' : undefined}>
                     {hasAmount ? (
                       <>
                         <span className="text-[7.5px] tabular-nums font-extrabold text-cyan-300 drop-shadow-[0_0_3px_rgba(34,211,238,0.7)] leading-none mb-0.5">
@@ -1066,12 +1066,12 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                           style={{ height: `${barHeight}px`, width: `${barWidth}px` }}
                         />
                         <span className="text-[6.5px] text-cyan-200 font-semibold leading-none mt-0.5">
-                          {h.precipProb}%
+                          {formatPrecipitationProbability(h.precipProb)}
                         </span>
                       </>
-                    ) : h.precipProb >= 20 ? (
+                    ) : h.precipProb === null || h.precipProb >= 20 ? (
                       <span className="text-[6.5px] text-cyan-400/60 leading-none mb-0.5">
-                        {h.precipProb}%
+                        {formatPrecipitationProbability(h.precipProb)}
                       </span>
                     ) : null}
                   </div>

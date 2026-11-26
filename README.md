@@ -20,24 +20,24 @@ Nowoczesna, przejrzysta i płynna aplikacja pogodowa typu PWA (Progressive Web A
 - **Inteligentne automatyczne przewijanie**: aplikacja natychmiast płynnie doscrollowuje ekran (`scrollIntoView / scrollBy smooth`), gwarantując, że cały dymek jest w 100% widoczny powyżej dolnego paska nawigacji bez konieczności ręcznego przesuwania strony.
 
 ### 3. 📊 Wykres opadów z ilościami w [mm]
-- Pozioma prognoza godzinowa na 36h z 12-godzinnym wykresem słupkowym prawdopodobieństwa deszczu.
-- Bezpośrednio nad słupkami wyświetlane są precyzyjne prognozowane sumy opadów w milimetrach (np. `0.4 mm`, `1.2 mm`).
+- Pozioma prognoza godzinowa na 36 godzin i wykres opadów na 12 godzin. Słupki pokazują ilość opadów w milimetrach, a linia pokazuje szansę opadów w procentach. Przerwa na linii oznacza brak danych o szansie opadów.
+- Prognoza dzienna pokazuje od razu do 14 dni. Listę można zwinąć do 7 dni.
 
 ### 4. ☀️ Paraboliczny łuk słońca (`Sun Arc`) i Fazy Księżyca
 - Wizualny łuk wędrówki słońca po niebie z wyliczoną w czasie rzeczywistym pozycją i odliczaniem do wschodu/zachodu.
 - W nocy kafelek automatycznie przełącza się na fazę księżyca (8 faz z procentem oświetlenia tarczy).
 
 ### 5. 🍃 Europejski Indeks Jakości Powietrza (AQI)
-- Integracja z Open-Meteo Air Quality API: wskaźnik AQI, stężenia pyłów PM2.5 oraz PM10 wraz z rekomendacjami zdrowotnymi dla alergików i osób aktywnych.
+- Wskaźnik AQI, stężenia pyłów PM2.5 i PM10 oraz godziny z dostępną prognozą AQI. Aplikacja oznacza brakujące odczyty kreską.
 
 ### 6. 🏙️ Płynne zarządzanie miastami i geolokalizacja GPS
 - Automatyczne wykrywanie pozycji GPS użytkownika po uruchomieniu.
 - Dolny pasek nawigacyjny (`BottomToolbar`) z kropkami miast i płynną obsługą gestów swipe (przesuwanie w lewo/prawo).
 - Wysuwany dolny arkusz (`CitiesSheet`) z wyszukiwarką geokodowania na dole ekranu, uniemożliwiający dodawanie duplikatów miast.
 
-### 7. ⚙️ Symulator pogody w Ustawieniach (`SettingsModal`)
-- Możliwość wyboru jednostek temperatury (°C / °F), prędkości wiatru i ciśnienia.
-- Interaktywna siatka 3x3 umożliwiająca natychmiastowe przetestowanie każdego z 9 animowanych teł na żywym urządzeniu z przyciskiem powrotu do danych rzeczywistych.
+### 7. ⚙️ Ustawienia i praca bez internetu
+- W ustawieniach można odświeżyć prognozę i pozycję GPS, wyczyścić pamięć prognoz, sprawdzić aktualizacje i zainstalować aplikację, jeśli przeglądarka na to pozwala.
+- Po pierwszym uruchomieniu wersji produkcyjnej z internetem aplikacja zapisuje pliki potrzebne do startu oraz pobrane prognozy miast. Bez sieci pokazuje ostatnie zapisane dane.
 
 ---
 
@@ -45,12 +45,12 @@ Nowoczesna, przejrzysta i płynna aplikacja pogodowa typu PWA (Progressive Web A
 
 | Warstwa | Technologia | Zastosowanie |
 |---|---|---|
-| **Framework** | Next.js 16.3 (Turbopack) | App Router, optymalizacja SSR/CSR, hybrydowy eksport |
+| **Framework** | Next.js 16.4 (Turbopack) | App Router i statyczny eksport |
 | **UI Library** | React 19 | Komponenty klienckie, stan, hooki cyklu życia |
 | **Język** | TypeScript 5 | Ścisłe typowanie modeli pogodowych i komponentów |
 | **Stylowanie** | Tailwind CSS v4 | Nowoczesne utility-first CSS, zaawansowany glassmorphism |
 | **Ikony** | Lucide React | Wektorowe ikony pogodowe i nawigacyjne |
-| **API Pogody** | Open-Meteo Weather API | Bezkluczowe, darmowe API z prognozą na 14 dni i 36 godzin |
+| **API Pogody** | Open-Meteo Weather API | Automatyczny dobór modeli dla prognozy na 14 dni i 36 godzin |
 | **API Jakości Powietrza** | Open-Meteo Air Quality | Stężenia PM2.5, PM10, europejski indeks AQI |
 | **API Geokodowania** | Open-Meteo Geocoding | Błyskawiczne wyszukiwanie miast w języku polskim |
 | **Testy & Inspekcja** | Playwright | Automatyczne testy responsywności (np. Xiaomi 11: 392x872) |
@@ -60,16 +60,16 @@ Nowoczesna, przejrzysta i płynna aplikacja pogodowa typu PWA (Progressive Web A
 ## 🚀 Uruchomienie projektu
 
 ### Wymagania wstępne
-- [Node.js](https://nodejs.org/) (wersja 18+ lub 20+)
+- [Node.js](https://nodejs.org/) (wersja 20.9 lub nowsza)
 - Menedżer pakietów `npm`
 
 ### 1. Instalacja zależności
 ```bash
-npm install
+npm ci
 ```
 
 ### 2. Uruchomienie serwera deweloperskiego
-Serwer domyślnie nasłuchuje na porcie **3333** i jest skonfigurowany do obsługi połączeń w sieci lokalnej (można go testować na telefonie podłączonym do tego samego Wi-Fi):
+Uruchom serwer na porcie **3333**. Podgląd można otworzyć na komputerze lub telefonie podłączonym do tej samej sieci Wi-Fi.
 ```bash
 npx next dev --port 3333
 ```
@@ -80,6 +80,8 @@ npx next dev --port 3333
 ```bash
 npm run build
 ```
+
+Kompilacja zapisuje statyczną wersję w `out/`. Tryb offline sprawdzaj na produkcyjnym eksporcie serwowanym przez HTTPS lub na `localhost`.
 
 ---
 
@@ -113,7 +115,7 @@ Pogoda/
 │   │   │   ├── CityCard.tsx         # Kafelek zapisanego miasta
 │   │   │   └── SearchSheet.tsx      # Komponent wyszukiwania geolokalizacyjnego
 │   │   ├── settings/
-│   │   │   └── SettingsModal.tsx    # Modal ustawień z 9-kafelkowym symulatorem pogody
+│   │   │   └── SettingsModal.tsx    # Instalacja, aktualizacje i odświeżanie danych
 │   │   └── ui/
 │   │       ├── BottomSheet.tsx      # Uniwersalny wysuwany arkusz modalny
 │   │       ├── Skeleton.tsx         # Ekrany ładowania szkieletowego

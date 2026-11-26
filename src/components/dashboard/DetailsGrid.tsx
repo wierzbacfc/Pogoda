@@ -66,8 +66,9 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
   const moonPhaseInfo = getMoonPhaseInfo();
 
   // Visibility & Cloud cover
-  const visibilityMeters = hourlyData.visibility?.[currentIdx] ?? 10000;
+  const visibilityMeters = hourlyData.visibility?.[currentIdx] ?? null;
   const visibilityInfo = getVisibilityInfo(visibilityMeters);
+  const visibilityText = visibilityMeters === null ? '—' : `${visibilityInfo.km} km`;
 
   const cloudCoverVal = hourlyData.cloudcover?.[currentIdx] ?? 0;
   const cloudCoverInfo = getCloudCoverInfo(cloudCoverVal);
@@ -76,13 +77,15 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
   const humidity = hourlyData.relativehumidity_2m[currentIdx] || 0;
   const dewPoint = Math.round(temp - (100 - humidity) / 5);
 
-  const uvIndex = dailyData.uv_index_max?.[dailyIdx] || 0;
+  const uvIndex = dailyData.uv_index_max?.[dailyIdx] ?? null;
+  const uvLabel = uvIndex === null ? 'Brak danych' : uvDescription(uvIndex);
 
   // Surface pressure
   const pressure = hourlyData.surface_pressure?.[currentIdx];
-  const pressureText = pressure ? `${Math.round(pressure)} hPa` : '1013 hPa';
-  let pressureDesc = 'W normie';
-  if (pressure) {
+  const pressureText = pressure == null ? '—' : `${Math.round(pressure)} hPa`;
+  let pressureDesc = 'Brak danych';
+  if (pressure != null) {
+    pressureDesc = 'W normie';
     if (pressure > 1020) pressureDesc = 'Wysokie (Wyż)';
     else if (pressure < 1005) pressureDesc = 'Niskie (Niż)';
   }
@@ -126,13 +129,13 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
     } else if (type === 'visibility') {
       headerIcon = <Eye size={16} className="text-emerald-400" />;
       title = 'Widoczność pozioma';
-      badge = `${visibilityInfo.km} km`;
+      badge = visibilityText;
       content = (
         <div className="flex flex-col gap-2.5">
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div className="p-2.5 rounded-2xl bg-white/[0.04] border border-white/5 flex flex-col">
               <span className="text-[10px] text-zinc-400 uppercase font-bold">Zasięg widzenia</span>
-              <span className="text-sm font-bold text-white mt-0.5">{visibilityInfo.km} km</span>
+              <span className="text-sm font-bold text-white mt-0.5">{visibilityText}</span>
             </div>
             <div className="p-2.5 rounded-2xl bg-white/[0.04] border border-white/5 flex flex-col">
               <span className="text-[10px] text-zinc-400 uppercase font-bold">Warunki na drodze</span>
@@ -189,10 +192,13 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
     } else if (type === 'uv') {
       headerIcon = <Sun size={16} className="text-yellow-400" />;
       title = 'Promieniowanie UV';
-      badge = `${Math.round(uvIndex)} / 11`;
+      badge = uvIndex === null ? '—' : `${Math.round(uvIndex)} / 11`;
       let spf = 'Brak / Niepotrzebny';
       let advice = 'Ochrona nie jest wymagana. Możesz bezpiecznie przebywać na słońcu.';
-      if (uvIndex >= 8) {
+      if (uvIndex === null) {
+        spf = '—';
+        advice = 'Brak danych o promieniowaniu UV.';
+      } else if (uvIndex >= 8) {
         spf = 'SPF 50+';
         advice = 'Bardzo silne słońce. Chroń skórę i unikaj przebywania na słońcu w godzinach 11:00-15:00.';
       } else if (uvIndex >= 6) {
@@ -219,9 +225,11 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
       title = 'Ciśnienie atmosferyczne';
       badge = pressureText;
       let advice = 'Ciśnienie w normie barycznej. Warunki obojętne dla samopoczucia.';
-      if (pressure && pressure > 1020) {
+      if (pressure == null) {
+        advice = 'Brak danych o ciśnieniu atmosferycznym.';
+      } else if (pressure > 1020) {
         advice = 'Układ wyżowy. Sprzyja stabilnej, słonecznej aurze i dobrej koncentracji.';
-      } else if (pressure && pressure < 1005) {
+      } else if (pressure < 1005) {
         advice = 'Układ niżowy. Meteopaci mogą odczuwać znużenie, senność lub bóle głowy.';
       }
 
@@ -373,7 +381,7 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
               <span className="text-xl font-bold text-white tabular-nums tracking-tight">
                 {visibilityInfo.km}
               </span>
-              <span className="text-xs font-normal text-zinc-400">km</span>
+              {visibilityMeters !== null && <span className="text-xs font-normal text-zinc-400">km</span>}
             </div>
             <div className={`text-[11px] font-semibold mt-0.5 truncate ${visibilityInfo.color}`}>
               {visibilityInfo.label}
@@ -383,7 +391,7 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
           <div className="w-full h-1 bg-white/10 rounded-full mt-2 overflow-hidden">
             <div
               className="h-full bg-gradient-to-r from-emerald-400 to-teal-400 rounded-full"
-              style={{ width: `${Math.min(100, Math.max(15, (visibilityMeters / 10000) * 100))}%` }}
+              style={{ width: visibilityMeters === null ? '0%' : `${Math.min(100, Math.max(15, (visibilityMeters / 10000) * 100))}%` }}
             />
           </div>
         </div>
@@ -481,17 +489,17 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
 
           <div className="my-0.5">
             <div className="text-xl font-bold text-white tabular-nums tracking-tight">
-              {Math.round(uvIndex)} <span className="text-xs font-normal text-zinc-400">/ 11</span>
+              {uvIndex === null ? '—' : <>{Math.round(uvIndex)} <span className="text-xs font-normal text-zinc-400">/ 11</span></>}
             </div>
             <div className="text-[11px] text-yellow-300 font-semibold mt-0.5 truncate">
-              {uvDescription(uvIndex)}
+              {uvLabel}
             </div>
           </div>
 
           <div className="w-full h-1 bg-white/10 rounded-full mt-2 overflow-hidden">
             <div
               className="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-purple-500 rounded-full"
-              style={{ width: `${Math.min(100, Math.round((uvIndex / 11) * 100))}%` }}
+              style={{ width: `${Math.min(100, Math.round(((uvIndex ?? 0) / 11) * 100))}%` }}
             />
           </div>
         </div>
@@ -525,7 +533,7 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
           <div className="w-full h-1 bg-white/10 rounded-full mt-2 overflow-hidden">
             <div
               className="h-full bg-gradient-to-r from-purple-400 to-indigo-500 rounded-full"
-              style={{ width: `${Math.min(100, Math.max(10, (((pressure || 1013) - 970) / (1040 - 970)) * 100))}%` }}
+              style={{ width: pressure == null ? '0%' : `${Math.min(100, Math.max(10, ((pressure - 970) / 70) * 100))}%` }}
             />
           </div>
         </div>

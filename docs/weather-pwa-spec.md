@@ -28,7 +28,7 @@ Aplikacja pogodowa działająca w modelu **Progressive Web App (PWA)**, zoptymal
 
 | Warstwa | Technologia / Narzędzie | Rola w systemie |
 |---|---|---|
-| **Framework bazowy** | Next.js 16.3 (Turbopack) | Silnik App Router, optymalizacja pakietów, obsługa SSR/CSR |
+| **Framework bazowy** | Next.js 16.4 (Turbopack) | App Router, optymalizacja pakietów, eksport statyczny |
 | **Biblioteka UI** | React 19.2 | Komponenty interaktywne, refy, hooki stanu i animacji |
 | **Język programowania**| TypeScript 5.x | Bezpieczeństwo typów, precyzyjne interfejsy API i modeli pogody |
 | **Stylowanie** | Tailwind CSS v4 (`@tailwindcss/postcss`) | Glassmorphism, zaawansowane filtry `backdrop-blur`, tokeny kolorów |
@@ -37,7 +37,7 @@ Aplikacja pogodowa działająca w modelu **Progressive Web App (PWA)**, zoptymal
 | **API Jakości Powietrza**| Open-Meteo Air Quality API | Indeks AQI, pyły zawieszone PM2.5 i PM10 |
 | **API Geokodowania** | Open-Meteo Geocoding API | Szybkie wyszukiwanie miejscowości w języku polskim |
 | **Lokalizacja** | HTML5 Geolocation API | Automatyczne pobieranie współrzędnych GPS |
-| **Pamięć trwała** | `localStorage` | Zapis listy miast, aktywnego miasta, preferencji jednostek |
+| **Pamięć trwała** | `localStorage` | Zapis listy miast, aktywnego miasta i ostatnich prognoz |
 | **Tryb Offline / PWA** | Service Worker + `manifest.json` | Instalowalność na ekranie telefonu, buforowanie zasobów |
 | **Weryfikacja jakości**| Playwright Test Runner | Automatyczne zrzuty ekranu, testy responsywności i auto-scrollu |
 
@@ -69,7 +69,7 @@ Aplikacja funkcjonuje jako zintegrowana aplikacja jednoekranowa (SPA) z warstwow
 │    oraz dokładne wartości w [mm] nad słupkami           │
 │                                                         │
 │  [DailyForecast]                                        │
-│  - Lista 7 dni z możliwością rozwinięcia do 14 dni      │
+│  - Lista do 14 dni z możliwością zwinięcia do 7 dni     │
 │  - Gradientowe paski rozpiętości temperatur min/max     │
 │                                                         │
 │  [DetailsGrid]                                          │
@@ -87,10 +87,10 @@ Aplikacja funkcjonuje jako zintegrowana aplikacja jednoekranowa (SPA) z warstwow
                ▼                           ▼
 ┌──────────────────────────────┐ ┌──────────────────────────────┐
 │  CitiesSheet (Dolny Arkusz)  │ │  SettingsModal (Okno Ustawień)│
-│  - Kafelek GPS               │ │  - Wybór jednostek (°C/°F)   │
-│  - Lista dodanych miast      │ │  - Ustawienia powiadomień    │
-│  - Wyszukiwarka Geocoding    │ │  - Symulator 9 teł pogodowych│
-│    na dole (brak duplikatów) │ │    z podglądem na żywo       │
+│  - Kafelek GPS               │ │  - Instalacja i aktualizacja│
+│  - Lista dodanych miast      │ │  - Czyszczenie pamięci      │
+│  - Wyszukiwarka Geocoding    │ │  - Odświeżanie prognoz i GPS│
+│    na dole (brak duplikatów) │ │                              │
 └──────────────────────────────┘ └──────────────────────────────┘
 ```
 
@@ -138,7 +138,7 @@ Zastąpił pełnoekranowe modale przerywające kontekst przeglądania:
   Dzięki temu dymek nigdy nie pojawia się pod linią zgięcia ekranu ani pod dolnym paskiem nawigacyjnym.
 
 ### 4.3. Wykres opadów w [mm] (`HourlyForecast.tsx`)
-- Słupki reprezentują prawdopodobieństwo opadów (od 0% do 100%).
+- Słupki pokazują ilość opadów w milimetrach, a linia pokazuje prawdopodobieństwo od 0% do 100%. Brak danych pozostawia przerwę w linii.
 - Jeśli prognoza wskazuje wystąpienie deszczu, bezpośrednio nad słupkiem renderowana jest etykieta z dokładną objętością wody w milimetrach (np. `0.4`, `1.2`).
 - Wskaźnik "do X.X mm/h" umieszczony w prawym górnym rogu sekcji podaje maksymalną spodziewaną intensywność w cyklu 12h.
 
@@ -159,7 +159,7 @@ export interface HourlyData {
   temperature_2m: number[];
   relativehumidity_2m: number[];
   apparent_temperature: number[];
-  precipitation_probability: number[];
+  precipitation_probability: (number | null)[];
   precipitation: number[];
   weathercode: number[];
   surface_pressure: number[];
@@ -174,7 +174,7 @@ export interface DailyData {
   weathercode: number[];
   temperature_2m_max: number[];
   temperature_2m_min: number[];
-  precipitation_probability_max: number[];
+  precipitation_probability_max: (number | null)[];
   precipitation_sum?: number[];
   sunrise: string[];
   sunset: string[];
@@ -182,9 +182,9 @@ export interface DailyData {
 }
 
 export interface AirQualityData {
-  european_aqi?: number;
-  pm10?: number;
-  pm2_5?: number;
+  european_aqi?: number | null;
+  pm10?: number | null;
+  pm2_5?: number | null;
 }
 
 export interface City {
@@ -204,8 +204,7 @@ export interface City {
 
 Zastosowano darmowe punkty dostępowe Open-Meteo niewymagające kluczy API, w pełni zgodne z polityką CORS:
 
-1. **Prognoza pogody**:
-   `https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&hourly=temperature_2m,relativehumidity_2m,apparent_temperature,precipitation_probability,precipitation,weathercode,surface_pressure,windspeed_10m,winddirection_10m,windgusts_10m,uv_index&daily=weathercode,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,uv_index_max&timezone=auto&forecast_days=14`
+1. **Prognoza pogody**. `src/lib/api.ts` pobiera 15 dni z `/v1/forecast`, z automatycznym doborem modeli i strefy czasowej. Aplikacja pokazuje do 14 dni i zachowuje rozróżnienie między 0% a brakiem szansy opadów w danych.
 
 2. **Jakość powietrza (Air Quality)**:
    `https://air-quality-api.open-meteo.com/v1/air-quality?latitude={lat}&longitude={lon}&current=european_aqi,pm10,pm2_5`

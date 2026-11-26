@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { WeatherResult, City } from '@/lib/types';
-import { getCurrentHourIndex, degreesToCardinal, getCloudCoverInfo, formatTime, getMoonPhaseInfo } from '@/lib/utils';
+import { getCurrentHourIndex, degreesToCardinal, formatPrecipitationProbability, getCloudCoverInfo, formatTime, getMoonPhaseInfo } from '@/lib/utils';
 import { getWeatherInfo } from '@/lib/weather-codes';
 import { WeatherIcon, getWeatherIconFile, getBasePath } from '@/components/ui/WeatherIcon';
 import {
@@ -333,7 +333,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
         temp: Math.round(weather.hourly.temperature_2m[i] ?? 0),
         apparentTemp: Math.round(weather.hourly.apparent_temperature?.[i] ?? weather.hourly.temperature_2m[i] ?? 0),
         precipAmount: weather.hourly.precipitation?.[i] ?? 0,
-        precipProb: weather.hourly.precipitation_probability?.[i] ?? 0,
+        precipProb: weather.hourly.precipitation_probability?.[i] ?? null,
         weathercode: weather.hourly.weathercode[i] ?? 0,
         isDay: isDayHour,
         windSpeed: Math.round(weather.hourly.windspeed_10m?.[i] ?? 0),
@@ -860,7 +860,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
     const elPrecipAmt = hudRef.current.querySelector('[data-hud="precip-amt"]');
     if (elPrecipAmt) elPrecipAmt.textContent = h.precipAmount > 0 ? `${h.precipAmount.toFixed(1)} mm` : '0.0 mm';
     const elPrecipProb = hudRef.current.querySelector('[data-hud="precip-prob"]');
-    if (elPrecipProb) elPrecipProb.textContent = `${h.precipProb}% szans`;
+    if (elPrecipProb) elPrecipProb.textContent = h.precipProb === null ? 'Brak danych o szansie' : `${formatPrecipitationProbability(h.precipProb)} szans`;
     
     const elWindSpeed = hudRef.current.querySelector('[data-hud="wind-speed"]');
     if (elWindSpeed) elWindSpeed.textContent = `${h.windSpeed}`;
@@ -1659,7 +1659,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                   {activeHour.precipAmount > 0 ? `${activeHour.precipAmount.toFixed(1)} mm` : '0.0 mm'}
                 </span>
                 <span data-hud="precip-prob" className="text-[6.5px] text-cyan-300/90 font-medium truncate leading-none tabular-nums">
-                  {activeHour.precipProb}% szans
+                  {activeHour.precipProb === null ? 'Brak danych o szansie' : `${formatPrecipitationProbability(activeHour.precipProb)} szans`}
                 </span>
               </div>
 
@@ -2533,7 +2533,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                 {/* Unified Neomorphic Glass Precipitation Capsules */}
                 {hours.map((h, idx) => {
                   const hasAmount = h.precipAmount > 0;
-                  const hasProb = h.precipProb >= 15;
+                  const hasProb = h.precipProb !== null && h.precipProb >= 15;
                   if (!hasAmount && !hasProb) return null;
 
                   const p = tempPoints[idx];
@@ -2543,7 +2543,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                   const maxRain = Math.max(1.5, stats.maxRain);
                   const maxBarH = Math.max(28, Math.round(panelHeight * 0.22));
                   const amountH = hasAmount ? Math.max(4, Math.min(maxBarH, Math.round((h.precipAmount / maxRain) * (maxBarH - 3)) + 3)) : 0;
-                  const probH = Math.max(amountH, Math.min(maxBarH + 3, Math.round((h.precipProb / 100) * maxBarH)));
+                  const probH = Math.max(amountH, Math.min(maxBarH + 3, Math.round(((h.precipProb ?? 0) / 100) * maxBarH)));
                   const yProb = yBase - probH;
                   const yAmount = yBase - amountH;
                   const isSnow =
@@ -2613,7 +2613,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                         >
                           {h.precipAmount.toFixed(1)}
                         </text>
-                      ) : !hasAmount && h.precipProb >= 40 ? (
+                      ) : !hasAmount && h.precipProb !== null && h.precipProb >= 40 ? (
                         <text
                           x={p.x}
                           y={yProb - 2.5}
@@ -2623,7 +2623,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                           textAnchor="middle"
                           className="font-mono tabular-nums select-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
                         >
-                          {h.precipProb}%
+                          {formatPrecipitationProbability(h.precipProb)}
                         </text>
                       ) : null}
                     </g>

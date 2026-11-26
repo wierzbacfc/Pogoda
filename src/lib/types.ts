@@ -27,15 +27,15 @@ export interface OpenMeteoResponse {
 
 export interface AirQualityHourly {
   time: string[];
-  european_aqi: number[];
-  pm10: number[];
-  pm2_5: number[];
+  european_aqi: (number | null)[];
+  pm10: (number | null)[];
+  pm2_5: (number | null)[];
 }
 
 export interface AirQualityData {
-  european_aqi?: number;
-  pm10?: number;
-  pm2_5?: number;
+  european_aqi?: number | null;
+  pm10?: number | null;
+  pm2_5?: number | null;
   hourly?: AirQualityHourly;
 }
 
@@ -43,7 +43,7 @@ export interface HourlyData {
   time: string[];
   temperature_2m: number[];
   apparent_temperature: number[];
-  precipitation_probability: number[];
+  precipitation_probability: (number | null)[];
   precipitation: number[];
   weathercode: number[];
   windspeed_10m: number[];
@@ -68,7 +68,7 @@ export interface DailyData {
   apparent_temperature_max: number[];
   apparent_temperature_min: number[];
   precipitation_sum: number[];
-  precipitation_probability_max: number[];
+  precipitation_probability_max: (number | null)[];
   windspeed_10m_max: number[];
   winddirection_10m_dominant: number[];
   sunrise: string[];

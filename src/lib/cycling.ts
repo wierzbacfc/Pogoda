@@ -10,7 +10,7 @@ export interface CommuteHourDetail {
   temp: number;
   feelsLike: number;
   precipitation: number; // mm
-  precipProb: number; // %
+  precipProb: number | null; // %
   weatherCode: number;
   windSpeed: number; // km/h
   windGusts: number; // km/h
@@ -29,7 +29,7 @@ export interface CommuteWindow {
 
   // Agregaty
   totalPrecip: number;
-  maxPrecipProb: number;
+  maxPrecipProb: number | null;
   maxRainHour: number;
   tempMin: number;
   tempMax: number;
@@ -105,12 +105,12 @@ function calculateHourDetail(
   const temp = Math.round(hourlyData.temperature_2m[idx] ?? 15);
   const feelsLike = Math.round(hourlyData.apparent_temperature[idx] ?? temp);
   const precipitation = Number((hourlyData.precipitation[idx] ?? 0).toFixed(1));
-  const precipProb = Math.round(hourlyData.precipitation_probability?.[idx] ?? 0);
+  const precipProb = hourlyData.precipitation_probability?.[idx] ?? null;
   const weatherCode = hourlyData.weathercode[idx] ?? 0;
   const windSpeed = Math.round(hourlyData.windspeed_10m[idx] ?? 0);
   const windGusts = Math.round(hourlyData.windgusts_10m?.[idx] ?? windSpeed * 1.35);
   const isDay = (hourlyData.is_day?.[idx] ?? 1) === 1;
-  const aqi = airQuality?.european_aqi ?? 25;
+  const aqi = airQuality?.european_aqi;
 
   let score = 100;
   let isRain = false;
@@ -131,9 +131,9 @@ function calculateHourDetail(
   } else if (precipitation > 0.1 || [51, 53, 55, 61, 80].includes(weatherCode)) {
     score = Math.min(score, 50);
     isRain = true;
-  } else if (precipProb >= 65) {
+  } else if (precipProb !== null && precipProb >= 65) {
     score -= 25;
-  } else if (precipProb >= 35) {
+  } else if (precipProb !== null && precipProb >= 35) {
     score -= 10;
   }
 
@@ -158,9 +158,9 @@ function calculateHourDetail(
   }
 
   // 4. Jakość powietrza
-  if (aqi > 75) {
+  if (aqi != null && aqi > 75) {
     score = Math.min(score, 30);
-  } else if (aqi > 50) {
+  } else if (aqi != null && aqi > 50) {
     score -= 12;
   }
 
@@ -207,7 +207,10 @@ function calculateCommuteWindow(
 
   // Obliczenie agregatów
   const totalPrecip = Number(hourDetails.reduce((sum, h) => sum + h.precipitation, 0).toFixed(1));
-  const maxPrecipProb = Math.max(...hourDetails.map((h) => h.precipProb));
+  const knownProbabilities = hourDetails.flatMap(h => h.precipProb === null ? [] : [h.precipProb]);
+  const maxPrecipProb = knownProbabilities.length ? Math.max(...knownProbabilities) : null;
+  const elevatedRainChance = maxPrecipProb !== null && maxPrecipProb >= 40;
+  const missingRainChance = knownProbabilities.length < hoursConfig.length;
   const maxRainHour = Math.max(...hourDetails.map((h) => h.precipitation));
   const tempMin = Math.min(...hourDetails.map((h) => h.temp));
   const tempMax = Math.max(...hourDetails.map((h) => h.temp));
@@ -247,7 +250,7 @@ function calculateCommuteWindow(
       verdictLabel = 'Śnieg / oblodzenie';
       verdictDesc = 'Śliska nawierzchnia – wysokie ryzyko upadku.';
     }
-  } else if (totalPrecip > 0.1 || maxPrecipProb >= 40 || maxGusts >= 38 || feelsMin < 2) {
+  } else if (totalPrecip > 0.1 || elevatedRainChance || maxGusts >= 38 || feelsMin < 2 || missingRainChance) {
     canRide = 'warning';
     badgeBg = 'bg-amber-500/20';
     badgeBorder = 'border-amber-400/40';
@@ -257,15 +260,18 @@ function calculateCommuteWindow(
     if (totalPrecip > 0.1) {
       verdictLabel = `Deszcz (${totalPrecip.toFixed(1)} mm)`;
       verdictDesc = `Możliwe opady deszczu (${totalPrecip.toFixed(1)} mm) – przygotuj błotniki i pelerynę.`;
-    } else if (maxPrecipProb >= 40) {
+    } else if (elevatedRainChance) {
       verdictLabel = `Ryzyko opadów (${maxPrecipProb}%)`;
       verdictDesc = `Podwyższone ryzyko deszczu (${maxPrecipProb}%) – miej przy sobie kurtkę.`;
     } else if (maxGusts >= 38) {
       verdictLabel = `Porywy wiatru (${maxGusts} km/h)`;
       verdictDesc = `Odczuwalny opór wiatru na otwartych przestrzeniach.`;
-    } else {
+    } else if (feelsMin < 2) {
       verdictLabel = `Chłód (${feelsMin}°C)`;
       verdictDesc = `Niska temperatura odczuwalna – załóż cieplejsze rękawiczki.`;
+    } else {
+      verdictLabel = 'Niepełna prognoza';
+      verdictDesc = 'Brak danych o szansie opadów dla części trasy.';
     }
   }
 
@@ -354,7 +360,7 @@ export function getCommuteAnalysis(
 
   // Całościowy werdykt (agregacja okien)
   const hasNo = windows.some((w) => w.canRide === 'no');
-  const hasWarning = windows.some((w) => w.canRide === 'warning');
+  const warningWindows = windows.filter(w => w.canRide === 'warning');
 
   let canRideOverall: CommuteVerdict = 'yes';
   let overallVerdict = 'Można jechać';
@@ -368,9 +374,9 @@ export function getCommuteAnalysis(
     badgeBg = 'bg-rose-500/20';
     badgeBorder = 'border-rose-400/40';
     badgeText = 'text-rose-300';
-  } else if (hasWarning) {
+  } else if (warningWindows.length) {
     canRideOverall = 'warning';
-    overallVerdict = 'Ryzyko opadów';
+    overallVerdict = 'Możliwe utrudnienia';
     badgeBg = 'bg-amber-500/20';
     badgeBorder = 'border-amber-400/40';
     badgeText = 'text-amber-300';
@@ -392,13 +398,7 @@ export function getCommuteAnalysis(
   if (canRideOverall === 'yes') {
     detailedAdvice = 'W prognozowanych oknach dojazdowych panują doskonałe, bezdeszczowe warunki. Sucha nawierzchnia i umiarkowany wiatr sprzyjają komfortowej jeździe rowerem.';
   } else if (canRideOverall === 'warning') {
-    if (windows.length === 2 && windows[0].canRide === 'yes' && windows[1].canRide !== 'yes') {
-      detailedAdvice = `Rano trasa bez opadów, lecz w oknie popołudniowym (powrót) spodziewane jest pogorszenie (${windows[1].verdictLabel.toLowerCase()}). Przygotuj odzież przeciwdeszczową na powrót.`;
-    } else if (windows.length === 2 && windows[0].canRide !== 'yes' && windows[1].canRide === 'yes') {
-      detailedAdvice = `W oknie porannym możliwe utrudnienia (${windows[0].verdictLabel.toLowerCase()}), natomiast na powrót warunki będą już dobre i suche.`;
-    } else {
-      detailedAdvice = 'Występuje podwyższone ryzyko przelotnych opadów deszczu lub odczuwalny wiatr. Trasa jest przejezdna, lecz zalecamy ostrożność i pelerynę.';
-    }
+    detailedAdvice = warningWindows.map(w => `${w.title}: ${w.verdictDesc}`).join(' ');
   } else {
     detailedAdvice = 'W kluczowych godzinach dojazdu prognozowane są intensywne opady lub niebezpieczne warunki. Ze względu na komfort i bezpieczeństwo zalecamy wybór innego transportu.';
   }

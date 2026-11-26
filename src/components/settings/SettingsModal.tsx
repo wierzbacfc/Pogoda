@@ -98,7 +98,7 @@ export default function SettingsModal({
       } else {
         onRefreshAll();
       }
-      showToast?.('Wyczyszczono pamięć podręczną i pobrano świeże dane', 'success');
+      showToast?.('Wyczyszczono pamięć podręczną pogody', 'success');
       onClose();
     } catch (e) {
       showToast?.('Błąd podczas czyszczenia pamięci', 'error');
@@ -179,7 +179,7 @@ export default function SettingsModal({
               <span>Pamięć podręczna</span>
             </div>
             <span className="font-semibold text-zinc-300 text-[11px]">
-              {citiesCount} {citiesCount === 1 ? 'lokalizacja' : 'lokalizacje'} offline
+              {citiesCount} na liście miast
             </span>
           </div>
 

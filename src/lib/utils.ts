@@ -362,7 +362,17 @@ export function getMoonPhase() {
   return { name: 'Ubywający sierp', icon: '🌘', phase, illumination };
 }
 
-export function getAqiStatus(aqi: number) {
+export function formatPrecipitationProbability(probability: number | null | undefined) {
+  return probability == null ? '—' : `${Math.round(probability)}%`;
+}
+
+export function formatAirQualityValue(value: number | null | undefined, unit?: string) {
+  if (value == null) return '—';
+  return unit ? `${Math.round(value)} ${unit}` : String(Math.round(value));
+}
+
+export function getAqiStatus(aqi: number | null) {
+  if (aqi === null) return { label: 'Brak danych', color: '#a1a1aa', bgColor: 'bg-zinc-500/10', desc: 'Brak aktualnego indeksu AQI.', advice: 'Brak aktualnych danych o jakości powietrza.' };
   if (aqi <= 20) return { label: 'Bardzo dobra', color: '#10b981', bgColor: 'bg-emerald-500/10', desc: 'Jakość powietrza jest idealna.', advice: 'Świetny czas na aktywność na świeżym powietrzu.' };
   if (aqi <= 40) return { label: 'Dobra', color: '#34d399', bgColor: 'bg-emerald-500/10', desc: 'Jakość powietrza jest zadowalająca.', advice: 'Dobre warunki do przebywania na zewnątrz.' };
   if (aqi <= 60) return { label: 'Umiarkowana', color: '#fbbf24', bgColor: 'bg-amber-500/10', desc: 'Akceptowalna jakość powietrza.', advice: 'Wrażliwe osoby powinny ograniczyć dłuższy wysiłek.' };
@@ -386,8 +396,8 @@ export function getBeaufortInfo(speedKmh: number) {
   return { bft: 10, label: 'Sztorm', percent: 100, desc: 'Wyrywa drzewa z korzeniami, znaczne szkody.' };
 }
 
-export function getVisibilityInfo(meters?: number) {
-  const m = meters ?? 10000;
+export function getVisibilityInfo(m: number | null | undefined) {
+  if (m == null) return { km: '—', label: 'Brak danych', color: 'text-zinc-400', advice: 'Brak danych o widoczności.' };
   const km = (m / 1000).toFixed(1);
   if (m >= 10000) return { km: '10+', label: 'Doskonała', color: 'text-emerald-400', advice: 'Idealna widoczność na drodze i w podróży.' };
   if (m >= 5000) return { km, label: 'Dobra', color: 'text-teal-300', advice: 'Warunki w pełni bezpieczne.' };

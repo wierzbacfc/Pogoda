@@ -1,10 +1,10 @@
 'use client';
 
 import { HourlyData } from '@/lib/types';
-import { formatTemp, formatTime, getDateKeyFromHour } from '@/lib/utils';
+import { formatPrecipitationProbability, formatTemp, formatTime, getDateKeyFromHour } from '@/lib/utils';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import { Clock, Droplets, Maximize2 } from 'lucide-react';
-import React, { useMemo } from 'react';
+import React, { useId, useMemo } from 'react';
 
 interface HourlyForecastProps {
   hourlyData: HourlyData;
@@ -13,6 +13,7 @@ interface HourlyForecastProps {
 }
 
 function HourlyForecastComponent({ hourlyData, currentIdx, onOpenLandscape }: HourlyForecastProps) {
+  const probabilityGradientId = useId();
   const items = useMemo(() => {
     const arr = [];
     let currentDayStr = getDateKeyFromHour(hourlyData.time[currentIdx]);
@@ -64,9 +65,9 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
     let maxRain = 0;
 
     for (let i = currentIdx; i < sliceEnd; i++) {
-      const prob = hourlyData.precipitation_probability?.[i] || 0;
+      const prob = hourlyData.precipitation_probability?.[i] ?? null;
       const amount = hourlyData.precipitation?.[i] || 0;
-      if (prob >= 15 || amount >= 0.1) hasRain = true;
+      if ((prob ?? 0) >= 15 || amount >= 0.1) hasRain = true;
       if (amount > maxRain) maxRain = amount;
       data.push({
         time: formatTime(hourlyData.time[i]),
@@ -123,7 +124,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
           const timeLabel = isActive ? 'Teraz' : formatTime(hourlyData.time[i]);
           const isDay = hourlyData.is_day[i] === 1;
           const weatherCode = hourlyData.weathercode[i];
-          const precipProb = hourlyData.precipitation_probability?.[i] || 0;
+          const precipProb = hourlyData.precipitation_probability?.[i] ?? null;
 
           return (
             <div
@@ -150,10 +151,12 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
               </span>
 
               {/* Micro badge: Clean Rain probability (no confusing 'k') */}
-              {precipProb >= 15 ? (
+              {precipProb === null ? (
+                <span className="text-[9px] text-zinc-400 font-mono" title="Brak danych o szansie opadów">—</span>
+              ) : precipProb >= 15 ? (
                 <span className="text-[9px] text-cyan-400 font-extrabold tabular-nums flex items-center gap-0.5">
                   <Droplets size={8} className="shrink-0 text-cyan-400" />
-                  {precipProb}%
+                  {formatPrecipitationProbability(precipProb)}
                 </span>
               ) : (
                 <span className="text-[9px] text-zinc-600 font-mono">·</span>
@@ -171,16 +174,17 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
           <div className="relative h-20 w-full">
             {/* SVG Background Layer: Grid lines, scale labels, probability spline & glow area */}
             {(() => {
-              const svgPoints = next12Precip.data.map((col, idx) => {
+              const segments: { x: number; y: number; prob: number }[][] = [[]];
+              for (const [idx, col] of next12Precip.data.entries()) {
+                const segment = segments[segments.length - 1];
+                if (col.prob === null) {
+                  if (segment.length) segments.push([]);
+                  continue;
+                }
                 const x = idx * 29 + 17; // Centers across 360 width
                 const y = 64 - (col.prob / 100) * 52; // 0% -> 64, 50% -> 38, 100% -> 12
-                return { x, y, prob: col.prob, amount: col.amount };
-              });
-
-              const splineD = getSvgSpline(svgPoints);
-              const lastX = svgPoints[svgPoints.length - 1].x;
-              const firstX = svgPoints[0].x;
-              const areaD = `${splineD} L ${lastX.toFixed(1)} 64 L ${firstX.toFixed(1)} 64 Z`;
+                segment.push({ x, y, prob: col.prob });
+              }
 
               return (
                 <svg
@@ -189,7 +193,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                   preserveAspectRatio="none"
                 >
                   <defs>
-                    <linearGradient id="probAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id={probabilityGradientId} x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.3" />
                       <stop offset="85%" stopColor="#22d3ee" stopOpacity="0.04" />
                       <stop offset="100%" stopColor="#22d3ee" stopOpacity="0" />
@@ -210,27 +214,34 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                   {/* 0% Baseline */}
                   <line x1="8" y1="64" x2="352" y2="64" stroke="rgba(255,255,255,0.08)" />
 
-                  {/* Probability Fill Area */}
-                  {next12Precip.hasRain && (
-                    <path d={areaD} fill="url(#probAreaGrad)" />
-                  )}
-
-                  {/* Probability Glowing Neon Line */}
-                  <path
-                    d={splineD}
-                    fill="none"
-                    stroke="#22d3ee"
-                    strokeWidth={next12Precip.hasRain ? "2" : "1.2"}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className={next12Precip.hasRain ? "drop-shadow-[0_0_6px_rgba(34,211,238,0.8)]" : "opacity-40"}
-                  />
+                  {/* Each line ends where the probability is missing. */}
+                  {segments.map(points => {
+                    if (!points.length) return null;
+                    const first = points[0];
+                    if (points.length === 1) return <circle key={first.x} cx={first.x} cy={first.y} r="2" fill="#22d3ee" />;
+                    const spline = getSvgSpline(points);
+                    const last = points[points.length - 1];
+                    return (
+                      <g key={first.x}>
+                        {next12Precip.hasRain && <path d={`${spline} L ${last.x} 64 L ${first.x} 64 Z`} fill={`url(#${probabilityGradientId})`} />}
+                        <path
+                          d={spline}
+                          fill="none"
+                          stroke="#22d3ee"
+                          strokeWidth={next12Precip.hasRain ? '2' : '1.2'}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className={next12Precip.hasRain ? 'drop-shadow-[0_0_6px_rgba(34,211,238,0.8)]' : 'opacity-40'}
+                        />
+                      </g>
+                    );
+                  })}
 
                   {/* Probability Anchor Nodes and % Badges */}
-                  {svgPoints.map((p, idx) => {
+                  {segments.flat().map((p) => {
                     if (p.prob < 20) return null;
                     return (
-                      <g key={idx}>
+                      <g key={p.x}>
                         <circle
                           cx={p.x}
                           cy={p.y}
@@ -248,7 +259,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                             fontWeight="bold"
                             textAnchor="middle"
                           >
-                            {p.prob}%
+                            {formatPrecipitationProbability(p.prob)}
                           </text>
                         )}
                       </g>
@@ -270,7 +281,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                     : 3;
                   const mmLabel = hasAmount
                     ? col.amount.toFixed(1)
-                    : col.prob >= 20
+                    : (col.prob ?? 0) >= 20
                     ? '0'
                     : '-';
 
@@ -281,7 +292,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                         className={`text-[8px] tabular-nums font-bold leading-none select-none ${
                           hasAmount
                             ? 'text-cyan-300 drop-shadow-[0_0_4px_rgba(34,211,238,0.5)]'
-                            : col.prob >= 20
+                            : (col.prob ?? 0) >= 20
                             ? 'text-cyan-400/70'
                             : 'text-zinc-600'
                         }`}
@@ -308,7 +319,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
           {/* Hour Labels Row */}
           <div className="grid grid-cols-12 text-center px-1">
             {next12Precip.data.map((col, idx) => {
-              const isHighlight = col.prob >= 30 || col.amount > 0;
+              const isHighlight = (col.prob ?? 0) >= 30 || col.amount > 0;
               return (
                 <span
                   key={idx}
@@ -333,6 +344,10 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
               <span>Linia: szansa [%]</span>
             </div>
           </div>
+
+          {next12Precip.data.some(col => col.prob === null) && (
+            <p className="text-[9px] text-zinc-400">Przerwa na linii oznacza brak danych o szansie opadów.</p>
+          )}
         </div>
       </div>
     </div>

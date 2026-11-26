@@ -2,7 +2,7 @@
 
 Podręczny przewodnik dla agenta Claude w projekcie **Pogoda (WeatherApp PWA)**.
 
-Szczegółowe wytyczne architektoniczne i standardy UX znajdują się w [AGENTS.md](file:///c:/Users/Misiaczki/Downloads/Antigravity/Pogoda/AGENTS.md) oraz w pełnej specyfikacji [docs/weather-pwa-spec.md](file:///c:/Users/Misiaczki/Downloads/Antigravity/Pogoda/docs/weather-pwa-spec.md).
+Szczegółowe wytyczne architektoniczne i standardy UX znajdują się w [AGENTS.md](AGENTS.md) oraz w pełnej specyfikacji [docs/weather-pwa-spec.md](docs/weather-pwa-spec.md).
 
 ---
 
@@ -15,8 +15,8 @@ npx next dev --port 3333
 # Sprawdzenie poprawności typów i kompilacja produkcyjna:
 npm run build
 
-# Uruchomienie wersji produkcyjnej:
-npm run start
+# Podgląd wersji produkcyjnej (jeśli Python jest zainstalowany):
+python -m http.server 3333 --bind 127.0.0.1 --directory out
 ```
 
 ---
@@ -39,6 +39,6 @@ npm run start
 - `src/components/dashboard/DetailsGrid.tsx` — kafelki wskaźników pogodowych i mechanizm dymków `SpeechBubble` z auto-scrollem.
 - `src/components/dashboard/HourlyForecast.tsx` — prognoza godzinowa i wykres opadów w `[mm]`.
 - `src/components/cities/CitiesSheet.tsx` — dolny arkusz listy miast z geokodowaniem.
-- `src/components/settings/SettingsModal.tsx` — modal ustawień z 9-kafelkowym symulatorem teł.
+- `src/components/settings/SettingsModal.tsx` — instalacja, aktualizacje, czyszczenie pamięci i odświeżanie danych.
 - `src/lib/weather-codes.ts` — definicje kodów WMO, opisy i nasycone gradienty radialne `BG_GRADIENTS`.
 - `src/lib/utils.ts` — obliczenia pozycji słońca (`getSunArcProgress`), faz księżyca (`getMoonPhase`), jakości powietrza (`getAqiStatus`).

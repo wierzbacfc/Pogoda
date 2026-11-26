@@ -3,7 +3,7 @@
 import React, { useEffect } from 'react';
 import { X, Wind, Sun, Moon, Droplets, Eye, Gauge, ShieldAlert, Sparkles, Compass } from 'lucide-react';
 import { HourlyData, DailyData, AirQualityData } from '@/lib/types';
-import { formatTime, uvDescription, getAqiStatus, getMoonPhase } from '@/lib/utils';
+import { formatAirQualityValue, formatTime, uvDescription, getAqiStatus, getMoonPhase } from '@/lib/utils';
 
 export type MetricType = 'wind' | 'sun' | 'humidity' | 'uv' | 'visibility' | 'pressure' | 'aqi';
 
@@ -194,9 +194,9 @@ export function MetricDetailModal({
       }
 
       case 'aqi': {
-        const aqi = airQuality?.european_aqi ?? 25;
-        const pm10 = airQuality?.pm10 ? `${Math.round(airQuality.pm10)} µg/m³` : '18 µg/m³';
-        const pm25 = airQuality?.pm2_5 ? `${Math.round(airQuality.pm2_5)} µg/m³` : '9 µg/m³';
+        const aqi = airQuality?.european_aqi ?? null;
+        const pm10 = formatAirQualityValue(airQuality?.pm10, 'µg/m³');
+        const pm25 = formatAirQualityValue(airQuality?.pm2_5, 'µg/m³');
         const status = getAqiStatus(aqi);
 
         return (
@@ -207,7 +207,7 @@ export function MetricDetailModal({
               </div>
               <div>
                 <h3 className="text-base font-bold text-white">Jakość powietrza</h3>
-                <p className={`text-xs font-semibold ${status.color}`}>Indeks: {status.label} ({Math.round(aqi)})</p>
+                <p className="text-xs font-semibold" style={{ color: status.color }}>{aqi === null ? status.label : `Indeks: ${status.label} (${Math.round(aqi)})`}</p>
               </div>
             </div>
 

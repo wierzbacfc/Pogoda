@@ -2,7 +2,7 @@
 
 import { useState, memo } from 'react';
 import { DailyData, HourlyData } from '@/lib/types';
-import { getDayLabel, getDateKeyFromHour, isWeekendDay } from '@/lib/utils';
+import { formatPrecipitationProbability, getDayLabel, getDateKeyFromHour, isWeekendDay } from '@/lib/utils';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import { getRepresentativeDailyWeatherCode } from '@/lib/weather-codes';
 import { Calendar, ChevronDown, ChevronRight } from 'lucide-react';
@@ -21,7 +21,7 @@ interface DailyForecastProps {
 }
 
 function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartIdx }: DailyForecastProps) {
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(true);
   const [expandedDayDate, setExpandedDayDate] = useState<string | null>(null);
 
   const totalDays = Math.min(14, dailyData.time.length - dailyStartIdx);
@@ -55,7 +55,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
         <div className="flex items-center gap-1.5">
           <Calendar className="w-3.5 h-3.5 text-blue-400" />
           <span className="text-[10px] uppercase tracking-wider font-bold">
-            Prognoza {isExpanded ? '14-dniowa' : '7-dniowa'}
+            Prognoza {visibleDaysCount}-dniowa
           </span>
         </div>
         <span className="text-[10px] text-zinc-500 font-medium">
@@ -71,7 +71,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
           const minTemp = dailyData.temperature_2m_min[idx];
           const maxTemp = dailyData.temperature_2m_max[idx];
           const weatherCode = getRepresentativeDailyWeatherCode(dateStr, idx, dailyData, hourlyData);
-          const precipProb = dailyData.precipitation_probability_max?.[idx] || 0;
+          const precipProb = dailyData.precipitation_probability_max?.[idx] ?? null;
           const precipSum = dailyData.precipitation_sum?.[idx] ?? 0;
           const isToday = i === 0;
           const isDayExpanded = expandedDayDate === dateStr;
@@ -118,8 +118,8 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                 </div>
 
                 {/* Radar Droplet Gauge (Slightly enlarged, distinct droplet, Ring = %, Liquid = mm) */}
-                <div className="w-15 shrink-0 flex items-center gap-1.5 pl-0.5">
-                  {precipProb >= 15 || precipSum > 0 ? (
+                <div className="w-15 shrink-0 flex items-center gap-1.5 pl-0.5" title={precipProb === null ? 'Brak danych o szansie opadów' : undefined}>
+                  {(precipProb ?? 0) >= 15 || precipSum > 0 ? (
                     <>
                       {/* Circular Progress Ring + Centered Vivid Liquid Droplet */}
                       <div className="relative w-5.5 h-5.5 flex items-center justify-center shrink-0">
@@ -133,7 +133,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                             stroke="rgba(255,255,255,0.15)"
                             strokeWidth="3"
                           />
-                          <circle
+                          {precipProb !== null && <circle
                             cx="18"
                             cy="18"
                             r="15.9155"
@@ -143,7 +143,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                             strokeDasharray={`${precipProb}, 100`}
                             strokeLinecap="round"
                             className="drop-shadow-[0_0_4px_rgba(34,211,238,0.85)] transition-all duration-300"
-                          />
+                          />}
                         </svg>
 
                         {/* Centered Vivid Liquid Droplet for precipitation mm */}
@@ -185,7 +185,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                       {/* Probability and Amount */}
                       <div className="flex flex-col justify-center leading-none">
                         <span className="text-[10px] text-cyan-300 font-extrabold tabular-nums leading-tight">
-                          {precipProb}%
+                          {formatPrecipitationProbability(precipProb)}
                         </span>
                         {precipSum >= 0.05 ? (
                           <span className="text-[8px] text-zinc-100 font-semibold tabular-nums leading-tight">
@@ -199,7 +199,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                       </div>
                     </>
                   ) : (
-                    <div className="w-full text-center text-[10px] text-zinc-600 font-medium">--</div>
+                    <div className="w-full text-center text-[10px] text-zinc-500 font-medium">{formatPrecipitationProbability(precipProb)}</div>
                   )}
                 </div>
 
@@ -264,6 +264,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
       {totalDays > 7 && (
         <button
           onClick={() => setIsExpanded(!isExpanded)}
+          aria-expanded={isExpanded}
           className="w-full mt-2.5 pt-2 border-t border-white/5 text-xs font-semibold text-blue-400 hover:text-blue-300 active:scale-98 transition-all flex items-center justify-center gap-1 py-1 rounded-xl bg-white/[0.02]"
         >
           <span>{isExpanded ? 'Zwiń do 7 dni' : `Pokaż pełne ${totalDays} dni`}</span>

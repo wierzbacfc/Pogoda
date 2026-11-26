@@ -16,8 +16,8 @@ Ten dokument jest nadrzędnym kompasem architektonicznym, wizualnym i technologi
 
 ## 1. Architektura i Kontekst Technologiczny
 
-- **Główny katalog projektu**: `c:\Users\Misiaczki\Downloads\Antigravity\Pogoda` (wszystkie polecenia, skrypty i buildy muszą być wykonywane z tego katalogu).
-- **Stos technologiczny**: Next.js 16.3 (Turbopack, App Router, static export `output: 'export'`) + React 19 + TypeScript 5 + Tailwind CSS v4 + Lucide React.
+- **Główny katalog projektu**: `Pogoda` (katalog zawierający ten plik). Uruchamiaj polecenia, skrypty i kompilacje z tego katalogu.
+- **Stos technologiczny**: Next.js 16.4 (Turbopack, App Router, static export `output: 'export'`) + React 19 + TypeScript 5 + Tailwind CSS v4 + Lucide React.
 - **Wdrożenie**: GitHub Pages (`basePath: /Pogoda`, automatyczny build i deploy przez GitHub Actions w `.github/workflows/pages.yml`).
 - **Urządzenie referencyjne (Mobile-First)**: Smartfon Xiaomi 11 (viewport ekranu: `392px × 872px`, gęstość pikseli `deviceScaleFactor: 2.75`, ekran 120Hz).
 - **Środowisko terminala**: Windows PowerShell — używaj `npm.cmd` zamiast `npm`, pamiętaj o specyfice PowerShell (brak domyślnych linuksowych `head`/`grep`).
@@ -72,7 +72,7 @@ Aplikacja musi działać idealnie płynnie na telefonach ze średniej i wyższej
    - **Ostrzeżenie krytyczne**: Wpisanie `"orientation": "portrait"` powoduje, że generator WebAPK w systemie Android kompiluje natywną blokadę `android:screenOrientation="portrait"` w pliku APK, co całkowicie uniemożliwia fizyczne obrócenie zainstalowanej aplikacji na telefonie!
 
 2. **Zarządzanie pamięcią podręczną Service Workera (`public/sw.js`)**:
-   - Po każdej istotnej modyfikacji assetów, styli lub manifestu **ZAWSZE podbijaj wersję cache** w `public/sw.js` (np. `pogoda-pwa-v13` -> `pogoda-pwa-v14`).
+   - Po każdej istotnej modyfikacji zasobów, stylów lub manifestu **podbijaj wersję cache** w `public/sw.js` (np. `v69` → `v70`). Kompilacja dołącza do niej identyfikator eksportu i listę plików wymaganych offline.
    - Plik `manifest.json` musi być w Service Workerze obsługiwany w trybie **network-first**, aby użytkownicy instalujący PWA zawsze pobierali najnowszą konfigurację instalacyjną.
 
 3. **Wykrywanie orientacji poziomej (`useLandscape.ts`)**:
@@ -107,7 +107,7 @@ Aplikacja musi działać idealnie płynnie na telefonach ze średniej i wyższej
 1. **Brak duplikatów miast**:
    - Przed dodaniem miejscowości sprawdzana jest odległość GPS (`distance < 15 km`) oraz identyfikator `id`. Zapisanie tego samego miasta jest blokowane.
 2. **Precyzja opadów**:
-   - Wszędzie, gdzie pokazywane są opady (zarówno w `HourlyForecast`, jak i `LandscapeChart`), prawdopodobieństwo w `%` jest uzupełnione o twardą wartość w milimetrach `[mm]`.
+   - Pokazuj szansę w procentach i ilość opadów w milimetrach. Luki w prognozie oznaczaj kreską lub przerwą w wykresie.
 3. **Pancerna persystencja (`localStorage`)**:
    - Wszelkie odczyty i zapisy w pamięci podręcznej muszą być zabezpieczone blokami `try/catch` z bezpiecznymi wartościami domyślnymi (fallback na pierwsze uruchomienie / brak sieci).
 

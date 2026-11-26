@@ -139,7 +139,7 @@ export function getRepresentativeDailyWeatherCode(
 
   const rawDailyCode = dailyData.weathercode?.[dayIdx] ?? 0;
   const precipSum = dailyData.precipitation_sum?.[dayIdx] ?? 0;
-  const precipProbMax = dailyData.precipitation_probability_max?.[dayIdx] ?? 0;
+  const precipProbMax = dailyData.precipitation_probability_max?.[dayIdx];
 
   // Pobierz wszystkie godziny należące do daty danego dnia (np. "2026-10-16")
   const dayHours: {
@@ -148,7 +148,6 @@ export function getRepresentativeDailyWeatherCode(
     isDay: boolean;
     cloud: number;
     precip: number;
-    prob: number;
   }[] = [];
 
   for (let h = 0; h < hourlyData.time.length; h++) {
@@ -163,7 +162,6 @@ export function getRepresentativeDailyWeatherCode(
           hourlyData.cloudcover?.[h] ??
           (code === 3 ? 100 : code === 2 ? 50 : code === 1 ? 25 : 0),
         precip: hourlyData.precipitation?.[h] ?? 0,
-        prob: hourlyData.precipitation_probability?.[h] ?? 0,
       });
     }
   }
@@ -188,7 +186,7 @@ export function getRepresentativeDailyWeatherCode(
   // 1. Zjawiska burzowe (kody 95, 96, 99)
   const hasDayStorm = dayOnly.some((h) => h.code >= 95);
   const hasAnyStorm = dayHours.some((h) => h.code >= 95);
-  if (hasDayStorm || (hasAnyStorm && precipProbMax >= 50 && precipSum >= 1.0)) {
+  if (hasDayStorm || (hasAnyStorm && precipProbMax != null && precipProbMax >= 50 && precipSum >= 1.0)) {
     const storm = dayHours.find((h) => h.code >= 95);
     return storm ? storm.code : 95;
   }
