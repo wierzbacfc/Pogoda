@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { HourlyData, DailyData, AirQualityData } from '@/lib/types';
-import { formatTime, uvDescription, getSunArcProgress, getMoonPhase, getMoonPhaseInfo, getVisibilityInfo, getCloudCoverInfo } from '@/lib/utils';
+import { formatTime, uvDescription, getSunArcProgress, getMoonPhase, getMoonPhaseInfo, getVisibilityInfo, getCloudCoverInfo, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
 import {
   Sunrise,
   Sunset,
@@ -36,19 +36,11 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
   React.useEffect(() => {
     if (selectedMetric) {
       const timer = setTimeout(() => {
-        if (!bubbleRef.current) return;
-        const rect = bubbleRef.current.getBoundingClientRect();
-        const viewportHeight = window.innerHeight;
-        const bottomNavOffset = 95; // Account for floating bottom toolbar
-        const visibleBottom = viewportHeight - bottomNavOffset;
-
-        if (rect.bottom > visibleBottom) {
-          const delta = rect.bottom - visibleBottom + 20;
-          window.scrollBy({ top: delta, behavior: 'smooth' });
-        } else if (rect.top < 65) {
-          const delta = rect.top - 75;
-          window.scrollBy({ top: delta, behavior: 'smooth' });
-        }
+        scrollElementIntoViewAboveToolbar(bubbleRef.current, {
+          topMargin: 65,
+          bottomMargin: 95,
+          padding: 20,
+        });
       }, 70);
 
       return () => clearTimeout(timer);

@@ -122,7 +122,7 @@ export default function SettingsModal({
         style={sheetStyle}
         className={`relative z-10 w-full max-w-[420px] mx-auto max-h-[88vh] overflow-y-auto bg-zinc-900/95 backdrop-blur-2xl border-t border-white/15 rounded-t-[32px] pt-2 pb-6 px-5 shadow-[0_-12px_40px_rgba(0,0,0,0.8)] flex flex-col gap-4 ${
           isDragging ? '' : 'animate-in slide-in-from-bottom duration-300'
-        } [&::-webkit-scrollbar]{display:none}`}
+        } scrollbar-hide`}
         data-scrollable="true"
       >
         {/* Drag Handle with generous touch target */}

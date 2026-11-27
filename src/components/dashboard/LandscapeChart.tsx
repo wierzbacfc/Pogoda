@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { WeatherResult, City } from '@/lib/types';
+import { registerModalHistory } from '@/lib/modal-history';
 import { getCurrentHourIndex, degreesToCardinal, formatPrecipitationProbability, getCloudCoverInfo, formatTime, getMoonPhaseInfo } from '@/lib/utils';
 import { getWeatherInfo } from '@/lib/weather-codes';
 import { WeatherIcon, getWeatherIconFile, getBasePath } from '@/components/ui/WeatherIcon';
@@ -721,31 +722,10 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
     };
   }, []);
 
-  // Android Back Gesture & Browser Navigation handling:
-  // Push state ONCE on mount so that edge-swipe back navigation safely closes LandscapeChart
-  // without triggering premature history.back() or closing on phone rotation.
+  // Android Back Gesture & Browser Navigation handling via shared modal history stack
+  // (safe against React StrictMode double-mount and nested modals).
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const stateToken = `landscape-${Date.now()}`;
-    try {
-      window.history.pushState({ landscapeOpen: true, stateToken }, '');
-    } catch {}
-
-    let closedByPopState = false;
-    const handlePopState = () => {
-      closedByPopState = true;
-      onCloseRef.current();
-    };
-
-    window.addEventListener('popstate', handlePopState);
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-      try {
-        if (!closedByPopState && window.history.state?.stateToken === stateToken) {
-          window.history.back();
-        }
-      } catch {}
-    };
+    return registerModalHistory('landscape-chart', () => onCloseRef.current());
   }, []);
 
   // Auto-scroll to current hour ("Teraz") on mount (centered in viewport)
@@ -2747,6 +2727,13 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                       const pct = ((i + 0.5) / hours.length) * 100;
                       return <stop key={i} offset={`${pct.toFixed(1)}%`} stopColor={getSmoothWindColor(h.windSpeed)} />;
                     })}
+                  </linearGradient>
+
+                  {/* Vertical energy flare gradient connecting wind baseline and gust peak */}
+                  <linearGradient id="landscapeWindFlareGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.48" />
+                    <stop offset="55%" stopColor="#2dd4bf" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.04" />
                   </linearGradient>
 
                   {/* Vertical Atmospheric Sky Depth Gradient (Chart 2) */}

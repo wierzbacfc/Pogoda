@@ -3,21 +3,13 @@
 import React from 'react';
 import { City, WeatherResult } from '@/lib/types';
 import type { CommuteHours } from '@/lib/cycling';
-import { getCurrentHourIndex, getDateKeyFromHour, getDailyIndexForDate } from '@/lib/utils';
+import { getCityDisplayName, getCurrentHourIndex, getDateKeyFromHour, getDailyIndexForDate } from '@/lib/utils';
 import { HeroSection } from './HeroSection';
 import { HourlyForecast } from './HourlyForecast';
 import { DailyForecast } from './DailyForecast';
 import { DetailsGrid } from './DetailsGrid';
 import { WeatherSkeleton } from '@/components/ui/Skeleton';
 import { AlertCircle, RefreshCw } from 'lucide-react';
-
-function getDisplayName(city: City): string {
-  if (city.isGps && city.subtitle) {
-    if (city.subtitle === 'Brak uprawnień GPS') return 'Poznań (GPS niedostępny)';
-    return city.subtitle.includes(',') ? city.subtitle.split(',')[0].trim() : city.subtitle;
-  }
-  return city.name;
-}
 
 export interface CitySlideProps {
   city: City;
@@ -44,7 +36,7 @@ export const CitySlide = React.memo(function CitySlide({
 }: CitySlideProps) {
   const displayCity: City = {
     ...city,
-    name: getDisplayName(city),
+    name: getCityDisplayName(city),
   };
 
   let currentIdx = -1;

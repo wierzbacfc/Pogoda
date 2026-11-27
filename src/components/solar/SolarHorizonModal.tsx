@@ -19,6 +19,7 @@ import {
   Moon,
 } from 'lucide-react';
 import { City } from '@/lib/types';
+import { getCityDisplayName } from '@/lib/utils';
 import {
   getTwoHourSunshineNowcast,
   TwoHourSunshineNowcast,
@@ -97,6 +98,7 @@ export default function SolarHorizonModal({ isOpen, onClose, city }: SolarHorizo
 
   if (!isOpen) return null;
 
+  const displayCityName = getCityDisplayName(city);
   const activeInterval = nowcast?.intervals?.[selectedIntervalIndex] || nowcast?.intervals?.[0];
   const solarPos = nowcast?.solarPos;
   const cardinal = solarPos ? getCardinalName(solarPos.azimuth) : '';
@@ -125,25 +127,27 @@ export default function SolarHorizonModal({ isOpen, onClose, city }: SolarHorizo
         </div>
 
         {/* Header Bar */}
-        <div className="px-5 py-3.5 flex items-center justify-between border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500/25 to-yellow-400/20 border border-amber-400/35 flex items-center justify-center text-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.25)]">
-              <Sun size={21} className="animate-spin-slow" />
+        <div className="px-4 sm:px-5 py-3 sm:py-3.5 flex items-center justify-between gap-2 border-b border-white/10 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-amber-500/25 to-yellow-400/20 border border-amber-400/35 flex items-center justify-center text-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.25)] shrink-0">
+              <Sun size={20} className="animate-spin-slow" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-semibold text-white tracking-wide">Prawdopodobieństwo Słońca</h2>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center flex-wrap gap-x-2 gap-y-1">
+                <h2 className="text-sm sm:text-base font-semibold text-white tracking-tight leading-snug">
+                  Prawdopodobieństwo Słońca
+                </h2>
+                <span className="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300 whitespace-nowrap shrink-0">
                   Najbliższe 2h
                 </span>
               </div>
-              <p className="text-xs text-zinc-400">
-                {city.name} • Twoja dokładna pozycja • Co 15 minut
+              <p className="text-xs text-zinc-400 truncate mt-0.5">
+                {displayCityName} • {city.isGps ? 'Pozycja GPS' : 'Wybrane miasto'} • Co 15 min
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={() => loadData(true)}
               disabled={refreshing || loading}
@@ -165,7 +169,7 @@ export default function SolarHorizonModal({ isOpen, onClose, city }: SolarHorizo
         </div>
 
         {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 overscroll-contain">
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 overscroll-contain scrollbar-hide">
           {loading ? (
             /* Skeleton Loading State */
             <div className="space-y-4 animate-pulse">
@@ -281,6 +285,7 @@ export default function SolarHorizonModal({ isOpen, onClose, city }: SolarHorizo
                     selectedIndex={selectedIntervalIndex}
                     onSelectIndex={setSelectedIntervalIndex}
                     sunsetTime={nowcast.sunsetTime}
+                    sunsetIso={nowcast.sunsetIso ?? null}
                   />
                 </div>
 
@@ -333,7 +338,7 @@ export default function SolarHorizonModal({ isOpen, onClose, city }: SolarHorizo
                   <span className="text-[11px] text-zinc-400">Najbliższe 2 godziny</span>
                 </div>
 
-                <div className="flex items-center gap-2 overflow-x-auto pb-2 pt-0.5 no-scrollbar">
+                <div className="flex items-center gap-2 overflow-x-auto pb-2 pt-0.5 scrollbar-hide">
                   {nowcast.intervals.map((item, idx) => {
                     const isSelected = selectedIntervalIndex === idx;
                     return (
@@ -398,11 +403,13 @@ function TwoHourSunshineSVG({
   selectedIndex,
   onSelectIndex,
   sunsetTime,
+  sunsetIso,
 }: {
   intervals: SunshineInterval[];
   selectedIndex: number;
   onSelectIndex: (idx: number) => void;
   sunsetTime: string | null;
+  sunsetIso: string | null;
 }) {
   const width = 360;
   const height = 185;
@@ -417,7 +424,8 @@ function TwoHourSunshineSVG({
   const count = intervals.length;
   if (count === 0) return null;
 
-  const getX = (idx: number) => paddingLeft + (idx / (count - 1)) * innerWidth;
+  const getX = (idx: number) =>
+    count === 1 ? paddingLeft + innerWidth / 2 : paddingLeft + (idx / (count - 1)) * innerWidth;
   const getY = (prob: number) => paddingTop + innerHeight - (prob / 100) * innerHeight;
 
   // Build points for spline
@@ -445,11 +453,19 @@ function TwoHourSunshineSVG({
   // Closed area for gradient fill
   const areaD = `${pathD} L ${points[points.length - 1].x.toFixed(1)} ${(paddingTop + innerHeight).toFixed(1)} L ${points[0].x.toFixed(1)} ${(paddingTop + innerHeight).toFixed(1)} Z`;
 
-  // Find sunset position on X axis if it falls within the intervals
-  let sunsetIdx: number | null = null;
-  if (sunsetTime) {
-    sunsetIdx = intervals.findIndex(it => it.time >= sunsetTime);
+  // Position sunset marker only when sunset timestamp genuinely falls within the 2h window
+  let sunsetX: number | null = null;
+  if (sunsetIso && sunsetTime && count > 1) {
+    const firstMs = new Date(intervals[0].isoTime).getTime();
+    const lastMs = new Date(intervals[count - 1].isoTime).getTime();
+    const sunsetMs = new Date(sunsetIso).getTime();
+    if (Number.isFinite(sunsetMs) && sunsetMs >= firstMs && sunsetMs <= lastMs && lastMs > firstMs) {
+      sunsetX = paddingLeft + ((sunsetMs - firstMs) / (lastMs - firstMs)) * innerWidth;
+    }
   }
+  const sunsetTextX = sunsetX !== null
+    ? Math.max(paddingLeft + 26, Math.min(width - paddingRight - 26, sunsetX))
+    : null;
 
   return (
     <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible select-none">
@@ -505,13 +521,13 @@ function TwoHourSunshineSVG({
         );
       })}
 
-      {/* Sunset Vertical Indicator Line (if present within intervals) */}
-      {sunsetIdx !== null && sunsetIdx >= 0 && (
+      {/* Sunset Vertical Indicator Line (when sunset falls inside the 2h window) */}
+      {sunsetX !== null && sunsetTextX !== null && (
         <g>
           <line
-            x1={getX(sunsetIdx)}
+            x1={sunsetX}
             y1={paddingTop}
-            x2={getX(sunsetIdx)}
+            x2={sunsetX}
             y2={paddingTop + innerHeight}
             stroke="#f97316"
             strokeDasharray="3 3"
@@ -519,7 +535,7 @@ function TwoHourSunshineSVG({
             opacity="0.75"
           />
           <text
-            x={getX(sunsetIdx)}
+            x={sunsetTextX}
             y={paddingTop - 6}
             textAnchor="middle"
             fill="#fb923c"

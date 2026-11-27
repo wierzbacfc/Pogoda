@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { registerModalHistory } from '@/lib/modal-history';
 
 interface UseBottomSheetGesturesOptions {
   isOpen: boolean;
@@ -25,9 +26,13 @@ export function useBottomSheetGestures({
   const currentOffsetRef = useRef(0);
   const isDraggingRef = useRef(false);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
-  const closedByPopStateRef = useRef(false);
+  const onCloseRef = useRef(onClose);
 
-  // 1. System Back Button Handling (popstate)
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  // 1. System Back Button Handling (stacked modal history)
   useEffect(() => {
     if (!isOpen) {
       setDragOffset(0);
@@ -38,35 +43,8 @@ export function useBottomSheetGestures({
       return;
     }
 
-    closedByPopStateRef.current = false;
-    const stateToken = `sheet_${modalId}_${Date.now()}`;
-
-    // Push entry to history so system Back button triggers popstate
-    try {
-      window.history.pushState({ modalId, stateToken }, '');
-    } catch {
-      // Ignore if history state is not supported
-    }
-
-    const handlePopState = () => {
-      closedByPopStateRef.current = true;
-      onClose();
-    };
-
-    window.addEventListener('popstate', handlePopState);
-
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-      // If closed by UI action (not popstate), pop the history entry cleanly
-      try {
-        if (!closedByPopStateRef.current && window.history.state?.stateToken === stateToken) {
-          window.history.back();
-        }
-      } catch {
-        // Ignore errors
-      }
-    };
-  }, [isOpen, onClose, modalId]);
+    return registerModalHistory(modalId, () => onCloseRef.current());
+  }, [isOpen, modalId]);
 
   // 2. Touch / Drag Gestures
   const handleTouchStart = useCallback((e: React.TouchEvent) => {

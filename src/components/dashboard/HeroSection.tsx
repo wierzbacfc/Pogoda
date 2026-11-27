@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { City, HourlyData, DailyData, AirQualityData } from '@/lib/types';
-import { formatTemp, formatAirQualityValue, formatPrecipitationProbability, getWeatherStoryline, getWindDirectionDetails, getAqiStatus, getWindColorTheme } from '@/lib/utils';
+import { formatTemp, formatAirQualityValue, formatPrecipitationProbability, getWeatherStoryline, getWindDirectionDetails, getAqiStatus, getWindColorTheme, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
 import { getWeatherInfo } from '@/lib/weather-codes';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import {
@@ -63,16 +63,11 @@ function HeroSectionComponent({
   useEffect(() => {
     if (expandedCard) {
       const timer = setTimeout(() => {
-        if (!bubbleRef.current) return;
-        const rect = bubbleRef.current.getBoundingClientRect();
-        const viewportHeight = window.innerHeight;
-        const bottomNavOffset = 95;
-        const visibleBottom = viewportHeight - bottomNavOffset;
-
-        if (rect.bottom > visibleBottom) {
-          const delta = rect.bottom - visibleBottom + 20;
-          window.scrollBy({ top: delta, behavior: 'smooth' });
-        }
+        scrollElementIntoViewAboveToolbar(bubbleRef.current, {
+          topMargin: 20,
+          bottomMargin: 95,
+          padding: 20,
+        });
       }, 70);
       return () => clearTimeout(timer);
     }
@@ -358,7 +353,7 @@ function HeroSectionComponent({
             </div>
 
             {/* Weather condition label placed directly under icon */}
-            <span className="text-xs sm:text-sm font-bold text-zinc-100 capitalize tracking-tight text-center max-w-[140px] leading-snug drop-shadow-sm mt-1">
+            <span className="text-xs sm:text-sm font-bold text-zinc-100 tracking-tight text-center max-w-[140px] leading-snug drop-shadow-sm mt-1">
               {weatherInfo.label}
             </span>
           </div>
@@ -384,13 +379,13 @@ function HeroSectionComponent({
             />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-200">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-normal sm:tracking-wide text-zinc-200 whitespace-nowrap truncate">
                 Wiatr &bull; {windDirDetails.code}
               </span>
               <ChevronDown
                 size={12}
-                className={`text-zinc-500 transition-transform duration-200 ${expandedCard === 'wind' ? `rotate-180 ${windTheme.textColor}` : ''}`}
+                className={`shrink-0 text-zinc-500 transition-transform duration-200 ${expandedCard === 'wind' ? `rotate-180 ${windTheme.textColor}` : ''}`}
               />
             </div>
             <div className="text-lg font-extrabold text-white leading-tight mt-0.5">
@@ -426,11 +421,11 @@ function HeroSectionComponent({
             </span>
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-200">Powietrze</span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-200 whitespace-nowrap">Powietrze</span>
               <ChevronDown
                 size={12}
-                className={`text-zinc-500 transition-transform duration-200 ${expandedCard === 'aqi' ? 'rotate-180 text-emerald-400' : ''}`}
+                className={`shrink-0 text-zinc-500 transition-transform duration-200 ${expandedCard === 'aqi' ? 'rotate-180 text-emerald-400' : ''}`}
               />
             </div>
             <div

@@ -5,7 +5,7 @@ import { HourlyData } from '@/lib/types';
 import { ArrowUp, X, Droplets, Wind, Cloud, Gauge, Sun } from 'lucide-react';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import { getWeatherInfo } from '@/lib/weather-codes';
-import { formatPrecipitationProbability, getCloudCoverInfo, degreesToCardinal } from '@/lib/utils';
+import { formatPrecipitationProbability, getCloudCoverInfo, degreesToCardinal, scrollElementBy, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
 
 interface DayDetailChartProps {
   dateStr: string;
@@ -288,7 +288,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
         if (containerRef.current) {
           const cRect = containerRef.current.getBoundingClientRect();
           if (cRect.top < 135) {
-            window.scrollBy({ top: cRect.top - 135, behavior: 'smooth' });
+            scrollElementBy(containerRef.current, cRect.top - 135);
           }
         }
 
@@ -393,7 +393,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
       if (containerRef.current) {
         const cRect = containerRef.current.getBoundingClientRect();
         if (cRect.top < 135) {
-          window.scrollBy({ top: cRect.top - 135, behavior: 'smooth' });
+          scrollElementBy(containerRef.current, cRect.top - 135);
         }
       }
       updateScrubPosition(startX);
@@ -504,17 +504,11 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
   // Auto-scroll screen so the expanded chart is fully visible above bottom toolbar
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (containerRef.current) {
-        const rect = containerRef.current.getBoundingClientRect();
-        const bottomNavOffset = 90;
-        const targetBottom = window.innerHeight - bottomNavOffset;
-        if (rect.bottom > targetBottom) {
-          window.scrollBy({
-            top: rect.bottom - targetBottom + 20,
-            behavior: 'smooth',
-          });
-        }
-      }
+      scrollElementIntoViewAboveToolbar(containerRef.current, {
+        topMargin: 20,
+        bottomMargin: 90,
+        padding: 20,
+      });
     }, 120);
     return () => clearTimeout(timer);
   }, []);
@@ -555,7 +549,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
         const targetScrollLeft = targetHourIndex * colWidth;
         scrollContainerRef.current.scrollTo({
           left: targetScrollLeft,
-          behavior: 'smooth',
+          behavior: 'auto',
         });
       }
     }, 60);
@@ -786,7 +780,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
         ref={scrollContainerRef}
         data-no-swipe="true"
         onMouseDown={handleMouseDown}
-        className="overflow-x-auto [&::-webkit-scrollbar]{display:none} relative py-0.5 select-none cursor-ew-resize touch-pan-x"
+        className="overflow-x-auto scrollbar-hide relative py-0.5 select-none cursor-ew-resize touch-pan-x"
       >
         <div style={{ width: `${chartWidth}px` }} className="relative flex flex-col gap-1">
           

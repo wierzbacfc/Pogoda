@@ -1,4 +1,4 @@
-import { HourlyData, DailyData, TemperatureUnit } from './types';
+import { City, HourlyData, DailyData, TemperatureUnit } from './types';
 
 export function formatTemp(celsius: number, unit: TemperatureUnit = 'C') {
   if (unit === 'F') {
@@ -417,4 +417,82 @@ export function getCloudCoverInfo(percent?: number) {
 
 export function cn(...classes: (string | undefined | null | false)[]) {
   return classes.filter(Boolean).join(' ');
+}
+
+export function getCityDisplayName(city: City): string {
+  if (city.isGps && city.subtitle) {
+    if (city.subtitle === 'Brak uprawnień GPS') return 'Poznań (GPS niedostępny)';
+    return city.subtitle.includes(',') ? city.subtitle.split(',')[0].trim() : city.subtitle;
+  }
+  return city.name;
+}
+
+export function getScrollableParent(element: HTMLElement | null): HTMLElement | null {
+  if (typeof window === 'undefined') return null;
+  let el = element?.parentElement ?? null;
+  while (el && el !== document.body && el !== document.documentElement) {
+    const style = window.getComputedStyle(el);
+    const canScrollY = style.overflowY === 'auto' || style.overflowY === 'scroll';
+    if (canScrollY && el.scrollHeight > el.clientHeight) {
+      return el;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+export function scrollElementBy(element: HTMLElement | null, deltaY: number) {
+  if (typeof window === 'undefined' || deltaY === 0) return;
+  const scrollParent = getScrollableParent(element);
+  if (!scrollParent) {
+    window.scrollBy({ top: deltaY, behavior: 'smooth' });
+    return;
+  }
+
+  const start = scrollParent.scrollTop;
+  const maxScroll = Math.max(0, scrollParent.scrollHeight - scrollParent.clientHeight);
+  const target = Math.max(0, Math.min(maxScroll, start + deltaY));
+  if (Math.abs(target - start) < 1) return;
+
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    scrollParent.scrollTop = target;
+    return;
+  }
+
+  const duration = 260;
+  const startTime = performance.now();
+  const animate = (now: number) => {
+    const progress = Math.min(1, (now - startTime) / duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    scrollParent.scrollTop = start + (target - start) * eased;
+    if (progress < 1) {
+      window.requestAnimationFrame(animate);
+    }
+  };
+  window.requestAnimationFrame(animate);
+}
+
+export function scrollElementIntoViewAboveToolbar(
+  element: HTMLElement | null,
+  { topMargin = 65, bottomMargin = 95, padding = 20 }: { topMargin?: number; bottomMargin?: number; padding?: number } = {}
+) {
+  if (!element || typeof window === 'undefined') return;
+  const scrollParent = getScrollableParent(element);
+  const rect = element.getBoundingClientRect();
+  const containerRect = scrollParent?.getBoundingClientRect();
+  const containerTop = containerRect ? containerRect.top : 0;
+  const containerBottom = containerRect ? containerRect.bottom : window.innerHeight;
+  const visibleBottom = Math.min(window.innerHeight, containerBottom) - bottomMargin;
+  const visibleTop = Math.max(0, containerTop) + topMargin;
+
+  let delta = 0;
+  if (rect.bottom > visibleBottom) {
+    delta = rect.bottom - visibleBottom + padding;
+  } else if (rect.top < visibleTop) {
+    delta = rect.top - visibleTop - 10;
+  }
+
+  if (delta !== 0) {
+    scrollElementBy(element, delta);
+  }
 }

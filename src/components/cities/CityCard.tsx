@@ -105,7 +105,7 @@ function CityCardComponent({
       {/* Bottom Row: Condition + Min/Max Temperatures + Card Action */}
       <div className="flex items-center justify-between mt-3 pt-2.5 border-t border-white/5 pl-8">
         <div className="flex items-center gap-2 text-xs text-zinc-300 font-medium tracking-tight truncate">
-          <span className="capitalize text-zinc-200 font-medium">
+          <span className="text-zinc-200 font-medium">
             {weatherInfo?.label || 'Ładowanie...'}
           </span>
           {maxTemp !== null && minTemp !== null && (

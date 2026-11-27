@@ -181,7 +181,7 @@ export default function CitiesSheet({
         </div>
 
         {/* Scrollable Content (Cities List or Search Results) */}
-        <div data-scrollable="true" className="flex-1 min-h-0 overflow-y-auto max-h-[65vh] flex flex-col gap-2.5 py-1 pr-0.5 [&::-webkit-scrollbar]{display:none}">
+        <div data-scrollable="true" className="flex-1 min-h-0 overflow-y-auto max-h-[65vh] flex flex-col gap-2.5 py-1 pr-0.5 scrollbar-hide">
           {query.trim().length >= 2 ? (
             /* Search Results */
             searchResults.length > 0 ? (

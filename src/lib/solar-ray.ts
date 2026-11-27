@@ -48,6 +48,7 @@ export interface SolarRayAnalysis {
   waypoints: WaypointSample[];
   sunsetTime: string | null;
   sunriseTime: string | null;
+  sunsetIso?: string | null;
   minutesToSunset: number | null;
 }
 
@@ -441,6 +442,7 @@ export interface TwoHourSunshineNowcast {
   solarPos: SolarPosition;
   sunsetTime: string | null;
   sunriseTime: string | null;
+  sunsetIso?: string | null;
   minutesToSunset: number | null;
 }
 
@@ -506,6 +508,7 @@ export async function getTwoHourSunshineNowcast(
       solarPos,
       sunsetTime: null,
       sunriseTime: null,
+      sunsetIso: null,
       minutesToSunset: null,
     };
   }
@@ -648,6 +651,7 @@ export async function getTwoHourSunshineNowcast(
     solarPos,
     sunsetTime,
     sunriseTime,
+    sunsetIso: sunsetStr ?? null,
     minutesToSunset,
   };
 }
