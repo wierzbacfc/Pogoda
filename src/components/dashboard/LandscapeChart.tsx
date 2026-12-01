@@ -216,7 +216,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
   const chartRootRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const visibleDateRef = useRef<HTMLSpanElement>(null);
+  const returnToNowRef = useRef<HTMLButtonElement>(null);
   const hudRef = useRef<HTMLDivElement>(null);
   const autoDismissTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -766,8 +766,8 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
   useEffect(() => {
     const track = scrollContainerRef.current;
-    const date = visibleDateRef.current;
-    if (!track || !date || hours.length === 0) return;
+    const returnButton = returnToNowRef.current;
+    if (!track || !returnButton || hours.length === 0) return;
 
     let frame = 0;
     let width = track.clientWidth;
@@ -775,12 +775,8 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
     const updateDate = () => {
       frame = 0;
       const left = track.scrollLeft - paddingLeft;
-      const firstIndex = Math.max(0, Math.min(hours.length - 1, Math.ceil(left / colWidth - 0.5)));
-      const lastIndex = Math.max(firstIndex, Math.min(hours.length - 1, Math.floor((left + width) / colWidth - 0.5)));
-      const first = hours[firstIndex];
-      const last = hours[lastIndex];
-      const label = first.dayKey === last.dayKey ? first.fullDate : `${first.shortDate} – ${last.shortDate}`;
-      if (date.textContent !== label) date.textContent = label;
+      const currentX = (currentHourArrayIdx + 0.5) * colWidth;
+      returnButton.hidden = currentHourArrayIdx < 0 || (currentX >= left && currentX <= left + width);
     };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(updateDate);
@@ -798,7 +794,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
       observer.disconnect();
       track.removeEventListener('scroll', onScroll);
     };
-  }, [hours, colWidth]);
+  }, [hours, colWidth, currentHourArrayIdx]);
 
   useEffect(() => {
     if (scrollTargetIndex >= 0 && scrollContainerRef.current) {
@@ -1503,29 +1499,28 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
           : undefined
       }
     >
-      <div className="flex h-8 shrink-0 items-center px-1 text-[10px]">
-        <div className="flex w-full min-w-0 items-center gap-1.5">
-          <span ref={visibleDateRef} className="min-w-0 flex-1 truncate font-medium text-amber-100 first-letter:uppercase" />
+      <div className="absolute right-2 top-1.5 z-50 flex items-center gap-1 text-[10px]">
           <button
+            ref={returnToNowRef}
+            hidden
             type="button"
             onClick={() => {
               closeHud();
               const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
               scrollToHour(currentHourArrayIdx, reducedMotion ? 'auto' : 'smooth');
             }}
-            className="h-7 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/20 bg-zinc-950/80 px-2 font-semibold text-cyan-100 hover:bg-zinc-800/90 focus-visible:outline-2 focus-visible:outline-cyan-300"
+            className="h-8 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/20 bg-zinc-950/80 px-2 font-semibold text-cyan-100 hover:bg-zinc-800/90 focus-visible:outline-2 focus-visible:outline-cyan-300"
           >
             Wróć do teraz
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/20 bg-zinc-950/80 text-zinc-300 hover:bg-zinc-800/90 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300"
+            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/20 bg-zinc-950/80 text-zinc-300 hover:bg-zinc-800/90 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300"
             title="Zamknij (Esc)"
           >
             <X size={14} />
           </button>
-        </div>
       </div>
 
       <div className="relative z-[60]">
@@ -1799,13 +1794,13 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
         >
           {/* HUD MOVED TO ROOT */}
 
-          {/* Two-Row Timeline (height ~26px: upper row for day/date, lower row for aligned hours baseline) - MOVED TO TOP */}
+          {/* Day selection and hours share one compact timeline. */}
           <div
-            className="shrink-0 h-[26px] relative overflow-hidden rounded-t-xl border-x border-t border-b border-white/10 select-none bg-zinc-900/55 shadow-md backdrop-blur-xl z-20"
+            className="shrink-0 h-[36px] relative overflow-clip rounded-t-xl border-x border-t border-b border-white/10 select-none bg-zinc-900/55 shadow-md backdrop-blur-xl z-20"
             style={{ width: `${chartWidth}px` }}
           >
             {/* Seamless Atmosphere Background on Timeline */}
-            <svg className="absolute inset-0 w-full h-full pointer-events-none select-none" viewBox={`0 0 ${chartWidth} 26`} preserveAspectRatio="none">
+            <svg className="absolute inset-0 w-full h-full pointer-events-none select-none" viewBox={`0 0 ${chartWidth} 36`} preserveAspectRatio="none">
               <defs>
                 <linearGradient id="landscapeAtmosphereGrad" x1="0%" y1="0%" x2="100%" y2="0%">
                   {atmosphereStops.map((st, i) => (
@@ -1818,19 +1813,19 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                   ))}
                 </linearGradient>
               </defs>
-              <rect x="0" y="0" width={chartWidth} height={26} fill="url(#landscapeAtmosphereGrad)" />
+              <rect x="0" y="0" width={chartWidth} height={36} fill="url(#landscapeAtmosphereGrad)" />
               {/* Horizontal line separating Day Header from Hour Numbers */}
-              <line x1={0} y1={10.5} x2={chartWidth} y2={10.5} stroke="rgba(255, 255, 255, 0.08)" strokeWidth="0.75" />
-              <line x1={0} y1={25.5} x2={chartWidth} y2={25.5} stroke="rgba(255, 255, 255, 0.10)" strokeWidth="1" />
+              <line x1={0} y1={16} x2={chartWidth} y2={16} stroke="rgba(255, 255, 255, 0.08)" strokeWidth="0.75" />
+              <line x1={0} y1={35.5} x2={chartWidth} y2={35.5} stroke="rgba(255, 255, 255, 0.10)" strokeWidth="1" />
               {exactDayNightSpans.map((span, sIdx) => {
                 if (!span.isDay) return null;
                 return (
                   <line
                     key={`time-day-rim-${sIdx}`}
                     x1={span.startX}
-                    y1={25.5}
+                    y1={35.5}
                     x2={span.endX}
-                    y2={25.5}
+                    y2={35.5}
                     stroke="rgba(251, 191, 36, 0.75)"
                     strokeWidth="1.5"
                   />
@@ -1861,7 +1856,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
             />
 
             {/* UPPER ROW: Fixed Day Headers spanning across 24h of each day */}
-            <div className="absolute top-0 inset-x-0 h-[10.5px] pointer-events-none select-none">
+            <div className="absolute top-0 inset-x-0 h-4 select-none">
               {timelineDaySpans.map((span) => (
                 <div
                   key={`timeline-dayspan-${span.dayKey}`}
@@ -1869,18 +1864,34 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                     left: `${span.firstHourIdx * colWidth}px`,
                     width: `${span.hourCount * colWidth}px`,
                   }}
-                  className="absolute top-0 h-[10.5px] flex items-center justify-center border-r border-white/10"
+                  className="absolute top-0 h-4 border-r border-white/10"
                 >
-                  <span className="text-[7.5px] font-mono font-black text-amber-200/90 tracking-wider uppercase leading-none truncate px-1">
-                    {span.label}
-                  </span>
+                  <select
+                    aria-label={`Przejdź do dnia, ${span.label}`}
+                    title="Wybierz dzień"
+                    value={span.dayKey}
+                    onMouseDown={event => event.stopPropagation()}
+                    onTouchStart={event => event.stopPropagation()}
+                    onChange={event => {
+                      const day = timelineDaySpans.find(day => day.dayKey === event.target.value);
+                      if (!day) return;
+                      closeHud();
+                      scrollToHour(day.firstHourIdx + Math.min(12, day.hourCount - 1));
+                      event.target.value = span.dayKey;
+                    }}
+                    className="sticky left-1 block h-4 max-w-full cursor-pointer rounded bg-zinc-950/60 px-1 text-[10px] font-mono font-bold text-amber-200 focus-visible:outline-2 focus-visible:outline-cyan-300"
+                  >
+                    {timelineDaySpans.map(day => (
+                      <option key={day.dayKey} value={day.dayKey} className="bg-zinc-950">{day.label}</option>
+                    ))}
+                  </select>
                 </div>
               ))}
             </div>
 
             {/* LOWER ROW: Unobstructed, fully legible Hour Numbers */}
             <div
-              className="absolute bottom-0 inset-x-0 h-[15.5px] grid items-center text-center"
+              className="absolute bottom-0 inset-x-0 h-5 grid items-center text-center"
               style={{ gridTemplateColumns: `repeat(${hours.length}, ${colWidth}px)` }}
             >
               {hours.map((h, i) => {
@@ -1912,8 +1923,8 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                           ? 'text-cyan-300 font-black text-[8px]'
                           : showLabel
                           ? h.isDay
-                            ? 'text-amber-100 font-bold text-[8px]'
-                            : 'text-blue-100 font-medium text-[8px]'
+                            ? 'text-amber-100 font-bold text-[10px]'
+                            : 'text-blue-100 font-medium text-[10px]'
                           : 'text-zinc-500/50 text-[6px]'
                       }`}
                     >
@@ -2260,9 +2271,9 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                 <path
                   d={apparentSplineD}
                   fill="none"
-                  stroke="rgba(255, 255, 255, 0.22)"
-                  strokeWidth="0.75"
-                  strokeDasharray="2 3"
+                  stroke="rgba(191, 219, 254, 0.65)"
+                  strokeWidth="1.1"
+                  strokeDasharray="3 3"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   className="pointer-events-none"
@@ -2371,20 +2382,6 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                         />
                       )}
 
-                      {/* Visual difference indicator: Outer glowing halo on temp node when diff >= 3° */}
-                      {isSignificantDiff && !isCurrent && !isSelected && !isDayMax && !isDayMin && (
-                        <circle
-                          cx={p.x}
-                          cy={p.y}
-                          r="6.5"
-                          fill={diffShade.color}
-                          fillOpacity="0.25"
-                          stroke={diffShade.color}
-                          strokeWidth="1.5"
-                          className="animate-pulse"
-                        />
-                      )}
-
                       {/* Pulsing 'Teraz' Neon Dot on current hour (animate-pulse for stationary glow, no drift) */}
                       {isCurrent && !isSelected && (
                         <>
@@ -2440,7 +2437,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                         <circle
                           cx={p.x}
                           cy={p.y}
-                          r={isSelected ? 3.8 : isDayMax || isDayMin ? 3.2 : isSignificantDiff ? 3.0 : 2}
+                          r={isSelected ? 3.8 : isDayMax || isDayMin ? 3.2 : 1.8}
                           fill={
                             isSelected
                               ? '#22d3ee'
@@ -2452,8 +2449,8 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                               ? diffShade.color
                               : tColor
                           }
-                          stroke={isSignificantDiff ? '#ffffff' : '#09090b'}
-                          strokeWidth={isSignificantDiff ? 1.2 : 1}
+                          stroke={isSelected || isDayMax || isDayMin ? '#ffffff' : '#09090b'}
+                          strokeWidth={isSelected || isDayMax || isDayMin ? 1.2 : 0.6}
                         />
                       )}
 
@@ -2568,7 +2565,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                           x={p.x}
                           y={textY}
                           fill={isSelected || isCurrent ? '#22d3ee' : '#ffffff'}
-                          fontSize={isSelected || isCurrent ? '9' : '8'}
+                          fontSize={isSelected || isCurrent ? '11' : '10'}
                           fontWeight="bold"
                           textAnchor="middle"
                           className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] select-none font-mono font-bold"
@@ -2587,7 +2584,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                   const actualY = hour.hasTemp ? tempPoints[index].y : point.y;
                   const value = formatTemp(hour.apparentTemp);
-                  let labelY = Math.max(point.y + 10, actualY + 22);
+                  let labelY = Math.max(point.y + 13, actualY + 25);
                   if (index === 0) {
                     // The temperature scale shares the first column with the midnight label.
                     labelY = isotherms.reduceRight((y, line) => (
@@ -2601,7 +2598,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                       x={point.x}
                       y={labelY}
                       fill={isSelected || hour.isCurrent ? '#bae6fd' : '#bfdbfe'}
-                      fontSize="8"
+                      fontSize="10"
                       fontWeight="bold"
                       textAnchor="middle"
                       className="font-mono tabular-nums pointer-events-none select-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
@@ -3003,9 +3000,9 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                       {/* Cloud Cover % Value */}
                       <text
                         x={p.x}
-                        y={27}
+                        y={30}
                         fill={isSelected || h.isCurrent ? '#22d3ee' : '#cbd5e1'}
-                        fontSize="6.5"
+                        fontSize="9"
                         fontWeight="bold"
                         textAnchor="middle"
                         className="font-mono tabular-nums select-none pointer-events-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
@@ -3061,6 +3058,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                       <path
                         d={seg.areaD}
                         fill="url(#landscapeSunAreaGrad)"
+                        opacity="0.2"
                       />
                       {/* Soft ambient solar aura stroke behind line */}
                       <path
@@ -3068,7 +3066,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                         fill="none"
                         stroke="#fbbf24"
                         strokeWidth="3.2"
-                        strokeOpacity="0.35"
+                        strokeOpacity="0.12"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
@@ -3080,7 +3078,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                         strokeWidth="1.6"
                         strokeLinecap="round"
                         strokeLinejoin="round"
-                        className="drop-shadow-[0_0_6px_rgba(254,240,138,0.7)]"
+                        opacity="0.65"
                       />
                       {/* Highlighted solar marker on active/selected hour */}
                       {activePt && (
@@ -3164,9 +3162,9 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                       {showGustNum && (
                         <text
                           x={p.x}
-                          y={gustY - 3}
+                          y={gustY - 5}
                           fill={isSelected ? '#22d3ee' : gustColor}
-                          fontSize="7"
+                          fontSize="9.5"
                           fontWeight="bold"
                           textAnchor="middle"
                           className="font-mono select-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
@@ -3219,9 +3217,9 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                       />
                       {hasLabelRoom(idx) && (isSelected || isCurrent || idx === strongestWindIndex || isStepColumn(h, idx)) && <text
                         x={p.x}
-                        y={p.y + 9}
+                        y={p.y + 13}
                         fill={isSelected ? '#22d3ee' : '#6ee7b7'}
-                        fontSize={isSelected ? '8.5' : '7.5'}
+                        fontSize={isSelected ? '11' : '10'}
                         fontWeight="bold"
                         textAnchor="middle"
                         className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] select-none font-mono font-bold"
