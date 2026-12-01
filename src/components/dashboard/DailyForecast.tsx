@@ -18,6 +18,8 @@ interface DailyForecastProps {
   hourlyData: HourlyData;
   currentIdx: number;
   dailyStartIdx: number;
+  isExpanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
 }
 
 function formatShortDate(dateStr: string): string {
@@ -25,9 +27,10 @@ function formatShortDate(dateStr: string): string {
   return `${dateStr.slice(8, 10)}.${dateStr.slice(5, 7)}`;
 }
 
-function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartIdx }: DailyForecastProps) {
+function DailyForecastComponent({
+  dailyData, hourlyData, currentIdx, dailyStartIdx, isExpanded, onExpandedChange,
+}: DailyForecastProps) {
   const uid = useId();
-  const [isExpanded, setIsExpanded] = useState(true);
   const [expandedDayDate, setExpandedDayDate] = useState<string | null>(null);
 
   const totalDays = Math.min(14, dailyData.time.length - dailyStartIdx);
@@ -38,13 +41,15 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
   
   for (let i = 0; i < visibleDaysCount; i++) {
     const idx = dailyStartIdx + i;
-    if (dailyData.temperature_2m_min[idx] < globalMin) globalMin = dailyData.temperature_2m_min[idx];
-    if (dailyData.temperature_2m_max[idx] > globalMax) globalMax = dailyData.temperature_2m_max[idx];
+    const min = dailyData.temperature_2m_min[idx];
+    const max = dailyData.temperature_2m_max[idx];
+    if (min != null) globalMin = Math.min(globalMin, min);
+    if (max != null) globalMax = Math.max(globalMax, max);
   }
 
   const rangeSpan = Math.max(1, globalMax - globalMin);
   const todayDateKey = getDateKeyFromHour(hourlyData.time[currentIdx]);
-  const currentTemp = hourlyData.temperature_2m[currentIdx] || 0;
+  const currentTemp = hourlyData.temperature_2m[currentIdx] ?? null;
 
   const getDotGlowColor = (temp: number) => {
     if (temp < 10) return 'rgba(56, 189, 248, 0.95)';
@@ -64,9 +69,6 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
             Prognoza {visibleDaysCount}-dniowa
           </span>
         </div>
-        <span className="text-[10px] text-zinc-500 font-medium">
-          {visibleDaysCount} z {totalDays} dni
-        </span>
       </div>
 
       {/* Days List */}
@@ -79,18 +81,20 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
           const weatherCode = getRepresentativeDailyWeatherCode(dateStr, idx, dailyData, hourlyData);
           const precipProb = dailyData.precipitation_probability_max?.[idx] ?? null;
           const precipSum = dailyData.precipitation_sum?.[idx] ?? 0;
-          const isToday = i === 0;
+          const missingPrecipSum = dailyData.precipitation_sum?.[idx] == null;
+          const isToday = dateStr === todayDateKey;
           const isDayExpanded = expandedDayDate === dateStr;
           const shortDate = formatShortDate(dateStr);
           const dropClipId = `${uid}-drop-clip-${idx}`;
           const dropGradId = `${uid}-drop-grad-${idx}`;
 
           // Bar positioning
-          const leftPercent = Math.max(0, Math.min(100, ((minTemp - globalMin) / rangeSpan) * 100));
-          const widthPercent = Math.max(8, Math.min(100 - leftPercent, ((maxTemp - minTemp) / rangeSpan) * 100));
+          const hasRange = minTemp != null && maxTemp != null;
+          const leftPercent = hasRange ? Math.max(0, Math.min(100, ((minTemp - globalMin) / rangeSpan) * 100)) : 0;
+          const widthPercent = hasRange ? Math.max(8, Math.min(100 - leftPercent, ((maxTemp - minTemp) / rangeSpan) * 100)) : 0;
 
           // Current temp dot on Today's bar
-          const currentDotPercent = isToday
+          const currentDotPercent = isToday && hasRange && currentTemp !== null
             ? Math.max(0, Math.min(100, ((currentTemp - minTemp) / Math.max(1, maxTemp - minTemp)) * 100))
             : null;
 
@@ -105,9 +109,11 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                   <span className="h-px flex-1 bg-white/15" />
                 </div>
               )}
-              <div
+              <button
+                type="button"
+                aria-expanded={isDayExpanded}
                 onClick={() => setExpandedDayDate(prev => prev === dateStr ? null : dateStr)}
-                className={`flex items-center gap-1.5 py-2.5 hover:bg-white/[0.04] active:bg-white/[0.06] transition-all px-1.5 -mx-1.5 rounded-xl cursor-pointer ${
+                className={`flex items-center gap-1.5 py-2.5 hover:bg-white/[0.04] active:bg-white/[0.06] transition-all px-1.5 -mx-1.5 rounded-xl cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-sky-300 ${
                   i > 0 && i !== 7 ? 'border-t border-white/5' : ''
                 } ${
                   isDayExpanded ? 'bg-white/[0.03]' : ''
@@ -116,7 +122,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                 {/* Day label + short date */}
                 {(() => {
                   const isWeekend = isWeekendDay(dateStr);
-                  const dayName = getDayLabel(dateStr, i, todayDateKey);
+                  const dayName = getDayLabel(dateStr, todayDateKey);
                   return (
                     <div className="w-[74px] shrink-0 flex items-baseline gap-1 min-w-0">
                       <span
@@ -154,7 +160,9 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
 
                 {/* Radar Droplet Gauge (Slightly enlarged, distinct droplet, Ring = %, Liquid = mm) */}
                 <div className="w-[60px] shrink-0 flex items-center gap-1 pl-0.5" title={precipProb === null ? 'Brak danych o szansie opadów' : undefined}>
-                  {(precipProb ?? 0) >= 15 || precipSum > 0 ? (
+                  {missingPrecipSum ? (
+                    <span className="text-[10px] text-zinc-300" title="Brak danych o ilości opadów">— mm · {formatPrecipitationProbability(precipProb)}</span>
+                  ) : (precipProb ?? 0) >= 15 || precipSum > 0 ? (
                     <>
                       {/* Circular Progress Ring + Centered Vivid Liquid Droplet */}
                       <div className="relative w-5.5 h-5.5 flex items-center justify-center shrink-0">
@@ -240,7 +248,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
 
                 {/* Min Temp */}
                 <div className="text-xs text-zinc-400 font-medium tabular-nums w-6 text-right shrink-0">
-                  {Math.round(minTemp)}°
+                  {minTemp == null ? '—' : `${Math.round(minTemp)}°`}
                 </div>
 
                 {/* Dynamic Range Bar */}
@@ -254,7 +262,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                   />
 
                   {/* Current temperature dot on today's row with dynamic glow */}
-                  {isToday && currentDotPercent !== null && (
+                  {currentTemp !== null && currentDotPercent !== null && (
                     <div
                       className="absolute top-1/2 -translate-y-1/2 w-2.5 h-2.5 bg-white rounded-full border-2 border-zinc-900 z-10 transition-all"
                       style={{
@@ -267,7 +275,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
 
                 {/* Max Temp */}
                 <div className="text-xs text-zinc-100 font-bold tabular-nums w-6 text-left shrink-0">
-                  {Math.round(maxTemp)}°
+                  {maxTemp == null ? '—' : `${Math.round(maxTemp)}°`}
                 </div>
 
                 {/* Expand chevron */}
@@ -279,7 +287,7 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
                     }`}
                   />
                 </div>
-              </div>
+              </button>
 
               {/* Inline Day 24h Detail Chart (Temperature, Clouds, Rain) */}
               {isDayExpanded && (
@@ -298,11 +306,12 @@ function DailyForecastComponent({ dailyData, hourlyData, currentIdx, dailyStartI
       {/* Expand / Collapse toggle button */}
       {totalDays > 7 && (
         <button
-          onClick={() => setIsExpanded(!isExpanded)}
+          type="button"
+          onClick={() => onExpandedChange(!isExpanded)}
           aria-expanded={isExpanded}
           className="w-full mt-2.5 pt-2 border-t border-white/5 text-xs font-semibold text-blue-400 hover:text-blue-300 active:scale-98 transition-all flex items-center justify-center gap-1 py-1 rounded-xl bg-white/[0.02]"
         >
-          <span>{isExpanded ? 'Zwiń do 7 dni' : `Pokaż pełne ${totalDays} dni`}</span>
+          <span>{isExpanded ? 'Zwiń do 7 dni' : totalDays === 8 ? 'Pokaż kolejny dzień' : `Pokaż kolejne ${totalDays - 7} dni`}</span>
           <ChevronDown
             size={14}
             className={`transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`}

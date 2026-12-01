@@ -8,19 +8,17 @@ export function useLandscape() {
   const checkLandscape = useCallback((): boolean => {
     if (typeof window === 'undefined') return false;
 
-    // 1. Physical truth: If viewport height exceeds or equals width, device is definitely in portrait
-    if (window.innerWidth <= window.innerHeight) {
-      return false;
-    }
-
-    // 2. Viewport width > height is unambiguous landscape
-    return true;
+    const phoneScreen = Math.min(window.screen.width, window.screen.height) < 600;
+    return phoneScreen && window.matchMedia('(any-pointer: coarse)').matches
+      && window.innerWidth > window.innerHeight;
   }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     let exitTimer: NodeJS.Timeout | null = null;
+    let firstCheck: ReturnType<typeof setTimeout>;
+    let secondCheck: ReturnType<typeof setTimeout>;
 
     const update = () => {
       const nextLandscape = checkLandscape();
@@ -49,12 +47,10 @@ export function useLandscape() {
     // Delayed checks to compensate for mobile browser rendering and resize debouncing
     const handleRotation = () => {
       update();
-      const t1 = setTimeout(update, 60);
-      const t2 = setTimeout(update, 200);
-      return () => {
-        clearTimeout(t1);
-        clearTimeout(t2);
-      };
+      clearTimeout(firstCheck);
+      clearTimeout(secondCheck);
+      firstCheck = setTimeout(update, 60);
+      secondCheck = setTimeout(update, 200);
     };
 
     // Event listeners
@@ -77,6 +73,9 @@ export function useLandscape() {
     } catch (_) {}
 
     return () => {
+      if (exitTimer) clearTimeout(exitTimer);
+      clearTimeout(firstCheck);
+      clearTimeout(secondCheck);
       window.removeEventListener('resize', handleRotation);
       window.removeEventListener('orientationchange', handleRotation);
       if (screenOrientation && screenOrientation.removeEventListener) {

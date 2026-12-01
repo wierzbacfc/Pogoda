@@ -12,27 +12,45 @@ function limitForecast<T extends { time: string[] }>(series: T, length: number):
   ])) as T;
 }
 
-function trimMissingForecast<T extends { time: string[] }>(series: T, ...required: number[][]): T {
-  const firstMissing = series.time.findIndex((_, index) =>
-    required.some(values => !Number.isFinite(values?.[index])),
+function trimForecastTail<T extends { time: string[] }>(series: T, ...measurements: (number | null)[][]): T {
+  const lastAvailable = series.time.findLastIndex((_, index) =>
+    measurements.some(values => Number.isFinite(values?.[index])),
   );
-  return limitForecast(series, firstMissing);
+  return limitForecast(series, lastAvailable + 1);
+}
+
+function alignMeasurements(times: string[], measurements?: (number | null)[]) {
+  return times.map((_, index) => {
+    const value = measurements?.[index];
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  });
 }
 
 export function prepareWeatherData(data: OpenMeteoResponse | null | undefined): OpenMeteoResponse | null {
   if (!data?.hourly?.time?.length || !data.daily?.time?.length) return null;
 
   // Older offline data can include whole days with missing values after the model horizon.
-  const lastDayWithData = trimMissingForecast(data.daily, data.daily.temperature_2m_min, data.daily.temperature_2m_max, data.daily.precipitation_sum);
+  const lastDayWithData = trimForecastTail(data.daily, data.daily.temperature_2m_min, data.daily.temperature_2m_max, data.daily.precipitation_sum);
   const lastDailyDate = lastDayWithData.time.at(-1);
   if (!lastDailyDate) return null;
 
   const hourlyWithinDailyRange = limitForecast(data.hourly, data.hourly.time.findIndex(time => time.slice(0, 10) > lastDailyDate));
-  const hourly = trimMissingForecast(hourlyWithinDailyRange, data.hourly.temperature_2m, data.hourly.precipitation);
+  const availableHours = trimForecastTail(hourlyWithinDailyRange, data.hourly.temperature_2m, data.hourly.precipitation);
+  const hourly = {
+    ...availableHours,
+    temperature_2m: alignMeasurements(availableHours.time, availableHours.temperature_2m),
+    precipitation: alignMeasurements(availableHours.time, availableHours.precipitation),
+  };
   const lastHourlyDate = hourly.time.at(-1)?.slice(0, 10);
   if (!lastHourlyDate) return null;
 
-  const daily = limitForecast(lastDayWithData, lastDayWithData.time.findIndex(date => date > lastHourlyDate));
+  const availableDays = limitForecast(lastDayWithData, lastDayWithData.time.findIndex(date => date > lastHourlyDate));
+  const daily = {
+    ...availableDays,
+    temperature_2m_min: alignMeasurements(availableDays.time, availableDays.temperature_2m_min),
+    temperature_2m_max: alignMeasurements(availableDays.time, availableDays.temperature_2m_max),
+    precipitation_sum: alignMeasurements(availableDays.time, availableDays.precipitation_sum),
+  };
   if (!hourly.time.length || !daily.time.length) return null;
 
   refineHourlyWeatherData(hourly);
@@ -40,7 +58,7 @@ export function prepareWeatherData(data: OpenMeteoResponse | null | undefined): 
   return { ...data, hourly, daily };
 }
 
-export async function searchCity(query: string): Promise<GeocodingResult[]> {
+export async function searchCity(query: string, signal?: AbortSignal): Promise<GeocodingResult[]> {
   if (!query || query.length < 2) return [];
   
   const url = new URL(`${GEO_BASE}/search`);
@@ -49,7 +67,7 @@ export async function searchCity(query: string): Promise<GeocodingResult[]> {
   url.searchParams.append('language', 'pl');
   url.searchParams.append('format', 'json');
   
-  const res = await fetch(url.toString());
+  const res = await fetch(url.toString(), { signal });
   if (!res.ok) {
     throw new Error('Failed to search city');
   }

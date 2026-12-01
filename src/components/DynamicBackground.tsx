@@ -141,7 +141,7 @@ function DynamicBackgroundComponent({ weatherCode, isDay }: DynamicBackgroundPro
 
   return (
     <div
-      className="fixed inset-0 pointer-events-none overflow-hidden transition-all duration-1000 z-0"
+      className="weather-background fixed inset-0 pointer-events-none overflow-hidden transition-all duration-1000 z-0"
       style={{
         background: gradient,
         contain: 'strict',

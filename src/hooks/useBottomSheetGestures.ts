@@ -27,6 +27,20 @@ export function useBottomSheetGestures({
   const isDraggingRef = useRef(false);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!isOpen || !dialog) return;
+    const opener = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement) {
+        requestAnimationFrame(() => { if (opener.isConnected) opener.focus({ preventScroll: true }); });
+      }
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -199,6 +213,7 @@ export function useBottomSheetGestures({
     : 1;
 
   return {
+    dialogRef,
     dragOffset,
     isDragging,
     isClosing,

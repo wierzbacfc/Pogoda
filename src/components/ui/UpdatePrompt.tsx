@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { RefreshCw, Sparkles, X } from 'lucide-react';
 
-export function UpdatePrompt() {
+type UpdateStatus = 'idle' | 'checking' | 'installing' | 'ready' | 'applying' | 'current' | 'unavailable' | 'error';
+
+export function usePwaUpdate() {
+  const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
-  const [isUpdating, setIsUpdating] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+  const [status, setStatus] = useState<UpdateStatus>('idle');
 
   useEffect(() => {
     if (process.env.NODE_ENV !== 'production' || !('serviceWorker' in navigator)) {
@@ -29,13 +31,19 @@ export function UpdatePrompt() {
     const showWaitingWorker = () => {
       if (serviceWorker.controller) {
         const waiting = registration?.waiting ?? (installingWorker?.state === 'installed' ? installingWorker : null);
-        if (waiting) setWaitingWorker(waiting);
+        if (waiting) {
+          setWaitingWorker(waiting);
+          setStatus('ready');
+        } else if (installingWorker?.state === 'redundant') {
+          setStatus('error');
+        }
       }
     };
     const onUpdateFound = () => {
       installingWorker?.removeEventListener('statechange', showWaitingWorker);
       installingWorker = registration?.installing ?? null;
       installingWorker?.addEventListener('statechange', showWaitingWorker);
+      if (serviceWorker.controller && installingWorker) setStatus('installing');
     };
     const checkForUpdate = () => registration?.update().catch(() => {});
     const handleVisibilityChange = () => {
@@ -46,6 +54,7 @@ export function UpdatePrompt() {
     serviceWorker.register(swPath, { updateViaCache: 'none' }).then(reg => {
       if (disposed) return;
       registration = reg;
+      registrationRef.current = reg;
       registration.addEventListener('updatefound', onUpdateFound);
       onUpdateFound();
       showWaitingWorker();
@@ -57,6 +66,7 @@ export function UpdatePrompt() {
 
     return () => {
       disposed = true;
+      registrationRef.current = null;
       clearInterval(intervalId);
       installingWorker?.removeEventListener('statechange', showWaitingWorker);
       registration?.removeEventListener('updatefound', onUpdateFound);
@@ -65,13 +75,44 @@ export function UpdatePrompt() {
     };
   }, []);
 
-  const handleUpdate = () => {
-    if (!waitingWorker) return;
-    setIsUpdating(true);
-    waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+  const checkForUpdate = async () => {
+    const registration = registrationRef.current;
+    if (!registration || !navigator.serviceWorker.controller) {
+      setStatus('unavailable');
+      return;
+    }
+
+    setStatus('checking');
+    try {
+      if (!registration.installing && !registration.waiting) await registration.update();
+      if (registration.waiting) {
+        setWaitingWorker(registration.waiting);
+        setStatus('ready');
+      } else {
+        setStatus(previous => {
+          if (previous === 'ready' || previous === 'error') return previous;
+          return registration.installing ? 'installing' : 'current';
+        });
+      }
+    } catch {
+      setStatus('error');
+    }
   };
 
-  if (!waitingWorker || dismissed) {
+  const applyUpdate = () => {
+    const waiting = registrationRef.current?.waiting ?? waitingWorker;
+    if (!waiting || status === 'applying') return;
+    setStatus('applying');
+    waiting.postMessage({ type: 'SKIP_WAITING' });
+  };
+
+  return { status, checkForUpdate, applyUpdate };
+}
+
+export function UpdatePrompt({ status, applyUpdate }: Pick<ReturnType<typeof usePwaUpdate>, 'status' | 'applyUpdate'>) {
+  const [dismissed, setDismissed] = useState(false);
+  const isUpdating = status === 'applying';
+  if ((status !== 'ready' && !isUpdating) || dismissed) {
     return null;
   }
 
@@ -98,7 +139,7 @@ export function UpdatePrompt() {
 
         <div className="flex items-center gap-1.5 shrink-0">
           <button
-            onClick={handleUpdate}
+            onClick={applyUpdate}
             disabled={isUpdating}
             className="px-3.5 py-1.5 rounded-xl bg-blue-500 hover:bg-blue-400 active:scale-95 text-white font-bold text-xs shadow-lg shadow-blue-500/30 flex items-center gap-1.5 transition-all disabled:opacity-60"
           >

@@ -3,7 +3,7 @@
 import React, { useEffect } from 'react';
 import { X, Wind, Sun, Moon, Droplets, Eye, Gauge, ShieldAlert, Sparkles, Compass } from 'lucide-react';
 import { HourlyData, DailyData, AirQualityData } from '@/lib/types';
-import { formatAirQualityValue, formatTime, uvDescription, getAqiStatus, getMoonPhase } from '@/lib/utils';
+import { formatAirQualityValue, formatTemp, formatTime, uvDescription, getAqiStatus, getMoonPhase } from '@/lib/utils';
 
 export type MetricType = 'wind' | 'sun' | 'humidity' | 'uv' | 'visibility' | 'pressure' | 'aqi';
 
@@ -230,9 +230,9 @@ export function MetricDetailModal({
       }
 
       default: {
-        const temp = hourlyData.temperature_2m[currentIdx] || 0;
+        const temp = hourlyData.temperature_2m[currentIdx];
         const humidity = hourlyData.relativehumidity_2m[currentIdx] || 0;
-        const dewPoint = Math.round(temp - (100 - humidity) / 5);
+        const dewPoint = temp == null ? null : temp - (100 - humidity) / 5;
 
         return (
           <div className="flex flex-col gap-4">
@@ -242,7 +242,7 @@ export function MetricDetailModal({
               </div>
               <div>
                 <h3 className="text-base font-bold text-white">Wilgotność: {Math.round(humidity)}%</h3>
-                <p className="text-xs text-cyan-300 font-medium">Punkt rosy: {dewPoint}°</p>
+                <p className="text-xs text-cyan-300 font-medium">Punkt rosy: {formatTemp(dewPoint)}</p>
               </div>
             </div>
 

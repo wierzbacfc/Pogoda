@@ -416,242 +416,155 @@ export function getCardinalName(azimuthDeg: number): string {
 }
 
 export interface SunshineInterval {
-  time: string; // "18:15"
-  isoTime: string;
-  minutesFromNow: number; // 0, 15, 30, ...
-  probability: number; // 0 - 100%
-  sunshineMinutes: number; // np. 12 min
-  cloudCover: number; // 0 - 100%
-  cloudCoverLow: number;
-  cloudCoverMid: number;
-  dni: number; // W/m2
-  isDay: boolean;
-  elevation: number;
-  status: 'sunny' | 'partly' | 'cloudy' | 'night';
-  statusText: string;
+  start: number;
+  end: number;
+  label: string;
+  sunshineMinutes: number | null;
+  uncertainDueToClouds: boolean;
+}
+
+interface SunshineWindow {
+  start: number;
+  end: number;
+  label: string;
+}
+
+interface SolarEvent {
+  time: number;
+  label: string;
 }
 
 export interface TwoHourSunshineNowcast {
-  timestamp: number;
-  currentProbability: number;
-  totalSunshineMinutes: number; // Łączny czas słońca w minutach w 2h (max 120)
-  bestWindow: string | null; // np. "18:30 - 19:15"
-  summaryTitle: string;
-  summaryDescription: string;
   intervals: SunshineInterval[];
-  solarPos: SolarPosition;
-  sunsetTime: string | null;
-  sunriseTime: string | null;
-  sunsetIso?: string | null;
-  minutesToSunset: number | null;
+  totalSunshineMinutes: number | null;
+  bestWindow: SunshineWindow | null;
+  sunrise: SolarEvent | null;
+  sunset: SolarEvent | null;
+  isNight: boolean;
+  rangeLabel: string;
 }
 
-/**
- * Pobiera i oblicza 2-godzinny nowcasting prawdopodobieństwa słońca (krok co 15 minut)
- * w punkcie obserwatora.
- */
+function validSolarTimes(times: (number | null)[] = []): number[] {
+  return times.filter((time): time is number => time !== null && Number.isFinite(time));
+}
+
+/** Open-Meteo reports the sunshine duration in seconds for the preceding 15 minutes. */
 export async function getTwoHourSunshineNowcast(
   lat: number,
   lon: number,
-  startDate: Date = new Date()
+  startDate = new Date(),
+  signal?: AbortSignal,
 ): Promise<TwoHourSunshineNowcast> {
-  const solarPos = calculateSolarPosition(lat, lon, startDate);
-
   const url = new URL('https://api.open-meteo.com/v1/forecast');
-  url.searchParams.append('latitude', lat.toString());
-  url.searchParams.append('longitude', lon.toString());
-  url.searchParams.append(
-    'minutely_15',
-    'cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,direct_normal_irradiance,sunshine_duration,is_day'
-  );
-  url.searchParams.append('daily', 'sunrise,sunset');
-  url.searchParams.append('forecast_days', '2');
-  url.searchParams.append('timezone', 'auto');
+  url.searchParams.set('latitude', lat.toString());
+  url.searchParams.set('longitude', lon.toString());
+  url.searchParams.set('minutely_15', 'sunshine_duration,cloud_cover,weather_code');
+  url.searchParams.set('daily', 'sunrise,sunset');
+  url.searchParams.set('forecast_days', '2');
+  url.searchParams.set('timezone', 'auto');
+  url.searchParams.set('timeformat', 'unixtime');
 
-  let rawData: any = null;
-  try {
-    const res = await fetch(url.toString());
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    rawData = await res.json();
-  } catch (err) {
-    console.warn('Fallback in getTwoHourSunshineNowcast:', err);
-    // Bezpieczny fallback w trybie offline
-    const fallbackIntervals: SunshineInterval[] = [];
-    for (let i = 0; i < 9; i++) {
-      const d = new Date(startDate.getTime() + i * 15 * 60000);
-      const pos = calculateSolarPosition(lat, lon, d);
-      const isUp = pos.elevation > 0;
-      fallbackIntervals.push({
-        time: d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }),
-        isoTime: d.toISOString(),
-        minutesFromNow: i * 15,
-        probability: isUp ? 50 : 0,
-        sunshineMinutes: isUp ? 7.5 : 0,
-        cloudCover: isUp ? 50 : 100,
-        cloudCoverLow: 30,
-        cloudCoverMid: 20,
-        dni: isUp ? 300 : 0,
-        isDay: isUp,
-        elevation: pos.elevation,
-        status: isUp ? 'partly' : 'night',
-        statusText: isUp ? 'Przejaśnienia' : 'Noc',
-      });
-    }
-    return {
-      timestamp: startDate.getTime(),
-      currentProbability: fallbackIntervals[0].probability,
-      totalSunshineMinutes: fallbackIntervals.reduce((acc, it) => acc + it.sunshineMinutes, 0),
-      bestWindow: null,
-      summaryTitle: 'Prognoza orientacyjna (offline)',
-      summaryDescription: 'Brak aktywnego połączenia z siecią.',
-      intervals: fallbackIntervals,
-      solarPos,
-      sunsetTime: null,
-      sunriseTime: null,
-      sunsetIso: null,
-      minutesToSunset: null,
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const data: {
+    timezone?: string;
+    minutely_15?: {
+      time?: number[];
+      sunshine_duration?: (number | null)[];
+      cloud_cover?: (number | null)[];
+      weather_code?: (number | null)[];
     };
+    daily?: { sunrise?: (number | null)[]; sunset?: (number | null)[] };
+  } = await response.json();
+  const quarterSeconds = 15 * 60;
+  const intervalCount = 8;
+  const start = Math.floor(startDate.getTime() / 1000 / quarterSeconds) * quarterSeconds;
+  const end = start + intervalCount * quarterSeconds;
+  const formatHour = new Intl.DateTimeFormat('pl-PL', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: data.timezone ?? 'UTC',
+  });
+  const formatTime = (seconds: number) => formatHour.format(seconds * 1000);
+
+  const series = data.minutely_15;
+  const samples = new Map(series?.time?.map((time, index) => [time, {
+    duration: series.sunshine_duration?.[index],
+    overcast: series.weather_code?.[index] === 3 || series.cloud_cover?.[index] === 100,
+  }]));
+  const intervals = Array.from({ length: intervalCount }, (_, index) => {
+    const from = start + index * quarterSeconds;
+    const to = from + quarterSeconds;
+    const sample = samples.get(to);
+    const duration = sample?.duration;
+    const sunshineMinutes = duration != null && Number.isFinite(duration) && duration >= 0 && duration <= quarterSeconds
+      ? duration / 60 : null;
+    // Cloud cover is instantaneous. A cloudy boundary alone can still allow a clearing within the quarter.
+    const uncertainDueToClouds = sunshineMinutes !== null && sunshineMinutes > 0
+      && samples.get(from)?.overcast === true && sample?.overcast === true;
+    return {
+      start: from,
+      end: to,
+      label: `${formatTime(from)}–${formatTime(to)}`,
+      sunshineMinutes: uncertainDueToClouds ? null : sunshineMinutes,
+      uncertainDueToClouds,
+    };
+  });
+
+  const sunrises = validSolarTimes(data.daily?.sunrise);
+  const sunsets = validSolarTimes(data.daily?.sunset);
+  const sunrise = sunrises.find(time => time >= start);
+  const sunset = sunsets.find(time => time >= start && time <= end) ?? sunsets[0];
+  const lastSunrise = sunrises.findLast(time => time <= start);
+  const lastSunset = sunsets.findLast(time => time <= start);
+  // When today's first event has not happened yet, the response may contain no past event.
+  const isBelowHorizon = (time: number) =>
+    calculateSolarPosition(lat, lon, new Date(time * 1000)).elevation < -0.833;
+  const startsAtNight = lastSunrise === undefined && lastSunset === undefined
+    ? isBelowHorizon(start)
+    : (lastSunset ?? -Infinity) > (lastSunrise ?? -Infinity);
+  const isNight = startsAtNight && (sunrise !== undefined
+    ? sunrise >= end
+    : isBelowHorizon((start + end) / 2) && isBelowHorizon(end)
+      && intervals.every(interval => !interval.sunshineMinutes));
+
+  const hasForecast = intervals.some(interval => interval.sunshineMinutes !== null || interval.uncertainDueToClouds);
+  if ((!isNight || sunrise === undefined) && !hasForecast) {
+    throw new Error('Brak danych o nasłonecznieniu');
   }
 
-  const m = rawData.minutely_15 || {};
-  const times: string[] = m.time || [];
-  const currentSlotTime = new Date(Math.floor(startDate.getTime() / (15 * 60000)) * (15 * 60000));
-  let startIdx = times.findIndex(t => new Date(t) >= currentSlotTime);
-  if (startIdx === -1) startIdx = 0;
+  const totalSunshineMinutes = intervals.some(interval => interval.sunshineMinutes === null)
+    ? null : intervals.reduce((sum, interval) => sum + (interval.sunshineMinutes ?? 0), 0);
 
-  const intervals: SunshineInterval[] = [];
-  let totalMinutes = 0;
-  let sunnyRunStart: string | null = null;
-  let sunnyRunEnd: string | null = null;
-  let maxRunMinutes = 0;
-
-  for (let i = 0; i < 9; i++) {
-    const idx = startIdx + i;
-    if (idx >= times.length) break;
-
-    const t = times[idx];
-    const durSec = m.sunshine_duration?.[idx] ?? 0;
-    const isDay = m.is_day?.[idx] ?? 0;
-    const clouds = m.cloud_cover?.[idx] ?? 0;
-    const low = m.cloud_cover_low?.[idx] ?? 0;
-    const mid = m.cloud_cover_mid?.[idx] ?? 0;
-    const dni = m.direct_normal_irradiance?.[idx] ?? 0;
-
-    const timeDate = new Date(t);
-    const pos = calculateSolarPosition(lat, lon, timeDate);
-
-    let prob = 0;
-    let status: SunshineInterval['status'] = 'night';
-    let statusText = 'Noc';
-
-    if (pos.elevation > 0 && isDay === 1) {
-      if (durSec > 0) {
-        prob = Math.min(100, Math.round((durSec / 900) * 100));
-      } else {
-        prob = Math.max(0, Math.min(100, Math.round(100 - clouds)));
-        if (dni === 0 && clouds > 60) prob = 0;
-      }
-
-      if (prob >= 75) {
-        status = 'sunny';
-        statusText = 'Pełne słońce';
-      } else if (prob >= 35) {
-        status = 'partly';
-        statusText = 'Przejaśnienia';
-      } else {
-        status = 'cloudy';
-        statusText = 'Gęste chmury';
-      }
-    } else {
-      prob = 0;
-      status = 'night';
-      statusText = pos.elevation <= -0.5 ? 'Po zachodzie słońca' : 'Słońce na horyzoncie';
+  let bestWindow: Omit<SunshineWindow, 'label'> | null = null;
+  let bestMinutes = 0;
+  let windowStart = start;
+  let windowMinutes = 0;
+  for (const interval of intervals) {
+    if (!interval.sunshineMinutes) {
+      windowMinutes = 0;
+      continue;
     }
 
-    const sunshineMin = Math.round((prob / 100) * 15 * 10) / 10;
-    totalMinutes += sunshineMin;
-
-    const displayTime = t.split('T')[1]?.slice(0, 5) || t;
-
-    if (prob >= 40) {
-      if (!sunnyRunStart) sunnyRunStart = displayTime;
-      sunnyRunEnd = displayTime;
+    if (windowMinutes === 0) windowStart = interval.start;
+    windowMinutes += interval.sunshineMinutes;
+    // Keep the earlier window when totals differ only by floating-point rounding.
+    if (!bestWindow || windowMinutes > bestMinutes + 1e-9) {
+      bestMinutes = windowMinutes;
+      bestWindow = { start: windowStart, end: interval.end };
     }
-
-    intervals.push({
-      time: displayTime,
-      isoTime: t,
-      minutesFromNow: i * 15,
-      probability: prob,
-      sunshineMinutes: sunshineMin,
-      cloudCover: clouds,
-      cloudCoverLow: low,
-      cloudCoverMid: mid,
-      dni,
-      isDay: isDay === 1 && pos.elevation > 0,
-      elevation: pos.elevation,
-      status,
-      statusText,
-    });
-  }
-
-  // Obliczenia zachodu słońca
-  const daily = rawData.daily || {};
-  const sunsetStr = daily.sunset?.[0];
-  const sunriseStr = daily.sunrise?.[0];
-  const sunsetTime = sunsetStr ? sunsetStr.split('T')[1]?.slice(0, 5) : null;
-  const sunriseTime = sunriseStr ? sunriseStr.split('T')[1]?.slice(0, 5) : null;
-
-  let minutesToSunset: number | null = null;
-  if (sunsetStr) {
-    try {
-      const sDate = new Date(sunsetStr);
-      minutesToSunset = Math.round((sDate.getTime() - startDate.getTime()) / 60000);
-    } catch {}
-  }
-
-  const bestWindow = sunnyRunStart && sunnyRunEnd ? `${sunnyRunStart} – ${sunnyRunEnd}` : null;
-  const currentProbability = intervals[0]?.probability ?? 0;
-  const roundedTotalMinutes = Math.min(120, Math.round(totalMinutes));
-
-  let summaryTitle = '';
-  let summaryDescription = '';
-
-  if (solarPos.elevation <= 0) {
-    summaryTitle = 'Słońce poniżej horyzontu';
-    summaryDescription = sunsetTime
-      ? `Słońce zaszło (o ${sunsetTime}). Kolejne bezpośrednie słońce pojawi się o świcie (ok. ${sunriseTime || '06:30'}).`
-      : 'Brak bezpośredniego słońca w najbliższych 2 godzinach (noc).';
-  } else if (roundedTotalMinutes >= 70) {
-    summaryTitle = `Dużo słońca: ok. ${roundedTotalMinutes} min w 2h`;
-    summaryDescription = `W Twojej lokalizacji dominować będą bardzo dobre warunki słoneczne (szansa do ${Math.max(
-      ...intervals.map(it => it.probability)
-    )}%).`;
-  } else if (roundedTotalMinutes >= 20) {
-    summaryTitle = `Okresowe słońce: łącznie ~${roundedTotalMinutes} min`;
-    summaryDescription = bestWindow
-      ? `Największa szansa na bezpośrednie słońce wystąpi w oknie ${bestWindow}.`
-      : 'Słońce będzie okresowo wyglądać zza chmur w ciągu najbliższych 2 godzin.';
-  } else if (minutesToSunset !== null && minutesToSunset > 0 && minutesToSunset <= 120) {
-    summaryTitle = `Słońce zachodzi za ${minutesToSunset} min`;
-    summaryDescription = `Zachód słońca o ${sunsetTime}. Przed zachodem szansa na bezpośrednie promienie wynosi ${currentProbability}%.`;
-  } else {
-    summaryTitle = 'Brak lub znikome słońce (<15 min)';
-    summaryDescription = 'Przewidywane jest gęste zachmurzenie blokujące bezpośrednie promienie słoneczne.';
   }
 
   return {
-    timestamp: startDate.getTime(),
-    currentProbability,
-    totalSunshineMinutes: roundedTotalMinutes,
-    bestWindow,
-    summaryTitle,
-    summaryDescription,
     intervals,
-    solarPos,
-    sunsetTime,
-    sunriseTime,
-    sunsetIso: sunsetStr ?? null,
-    minutesToSunset,
+    totalSunshineMinutes,
+    bestWindow: bestWindow && {
+      ...bestWindow,
+      label: `${formatTime(bestWindow.start)}–${formatTime(bestWindow.end)}`,
+    },
+    sunrise: sunrise === undefined ? null : { time: sunrise, label: formatTime(sunrise) },
+    sunset: sunset === undefined ? null : { time: sunset, label: formatTime(sunset) },
+    isNight,
+    rangeLabel: `${formatTime(start)}–${formatTime(end)}`,
   };
 }

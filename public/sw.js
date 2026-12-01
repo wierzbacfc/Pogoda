@@ -2,7 +2,7 @@ const BUILD_ID = 'development';
 const BUILD_ASSETS = [];
 const SCOPE = new URL(self.registration.scope);
 const CACHE_PREFIX = `pogoda-pwa:${SCOPE.pathname}:`;
-const CACHE_NAME = `${CACHE_PREFIX}v76-${BUILD_ID}`;
+const CACHE_NAME = `${CACHE_PREFIX}v89-${BUILD_ID}`;
 
 const STATIC_ASSETS = [
   './',

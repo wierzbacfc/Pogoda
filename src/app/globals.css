@@ -158,6 +158,13 @@
 }
 
 /* Weather particle animations - Full 3D GPU acceleration */
+@media (prefers-reduced-motion: reduce) {
+  .weather-background,
+  .weather-background * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
 @keyframes rain-fall {
   0% {
     transform: translate3d(0, -20px, 0);

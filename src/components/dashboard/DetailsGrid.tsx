@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { HourlyData, DailyData, AirQualityData } from '@/lib/types';
-import { formatTime, uvDescription, getSunArcProgress, getMoonPhase, getMoonPhaseInfo, getVisibilityInfo, getCloudCoverInfo, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
+import { formatTemp, formatTime, uvDescription, getSunArcProgress, getMoonPhase, getMoonPhaseInfo, getVisibilityInfo, getCloudCoverInfo, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
 import {
   Sunrise,
   Sunset,
@@ -25,10 +25,12 @@ interface DetailsGridProps {
   dailyData: DailyData;
   currentIdx: number;
   dailyIdx: number;
+  utcOffsetSeconds: number;
+  now: number;
   airQuality?: AirQualityData;
 }
 
-function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: DetailsGridProps) {
+function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx, utcOffsetSeconds, now }: DetailsGridProps) {
   const [selectedMetric, setSelectedMetric] = useState<MetricType | null>(null);
   const bubbleRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -53,7 +55,7 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
 
   const sunrise = dailyData.sunrise[dailyIdx];
   const sunset = dailyData.sunset[dailyIdx];
-  const sunArc = getSunArcProgress(sunrise, sunset);
+  const sunArc = getSunArcProgress(sunrise, sunset, utcOffsetSeconds, now);
   const moon = getMoonPhase();
   const moonPhaseInfo = getMoonPhaseInfo();
 
@@ -65,11 +67,12 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
   const cloudCoverVal = hourlyData.cloudcover?.[currentIdx] ?? 0;
   const cloudCoverInfo = getCloudCoverInfo(cloudCoverVal);
 
-  const temp = hourlyData.temperature_2m[currentIdx] || 0;
+  const temp = hourlyData.temperature_2m[currentIdx];
   const humidity = hourlyData.relativehumidity_2m[currentIdx] || 0;
-  const dewPoint = Math.round(temp - (100 - humidity) / 5);
+  const dewPoint = temp == null ? null : temp - (100 - humidity) / 5;
 
-  const uvIndex = dailyData.uv_index_max?.[dailyIdx] ?? null;
+  const uvIndex = hourlyData.uv_index?.[currentIdx] ?? null;
+  const dailyUvMax = dailyData.uv_index_max?.[dailyIdx] ?? null;
   const uvLabel = uvIndex === null ? 'Brak danych' : uvDescription(uvIndex);
 
   // Surface pressure
@@ -169,7 +172,7 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div className="p-2.5 rounded-2xl bg-white/[0.04] border border-white/5 flex flex-col">
               <span className="text-[10px] text-zinc-400 uppercase font-bold">Punkt rosy</span>
-              <span className="text-sm font-bold text-white mt-0.5">{dewPoint}°</span>
+              <span className="text-sm font-bold text-white mt-0.5">{formatTemp(dewPoint)}</span>
             </div>
             <div className="p-2.5 rounded-2xl bg-white/[0.04] border border-white/5 flex flex-col">
               <span className="text-[10px] text-zinc-400 uppercase font-bold">Komfort parności</span>
@@ -203,6 +206,10 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
 
       content = (
         <div className="flex flex-col gap-2.5">
+          <div className="p-2.5 rounded-2xl bg-white/[0.04] border border-white/5 flex items-center justify-between text-xs">
+            <span className="text-zinc-400 font-medium">Maksimum UV dziś</span>
+            <span className="font-bold text-yellow-300">{dailyUvMax === null ? 'Brak danych' : Math.round(dailyUvMax)}</span>
+          </div>
           <div className="p-2.5 rounded-2xl bg-white/[0.04] border border-white/5 flex items-center justify-between text-xs">
             <span className="text-zinc-400 font-medium">Zalecany filtr przeciwsłoneczny</span>
             <span className="font-bold text-yellow-300">{spf}</span>
@@ -293,9 +300,11 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
 
       <div className="grid grid-cols-2 gap-2.5">
         {/* ROW 1 - Card 1: Słońce & Paraboliczny Łuk lub Faza Księżyca */}
-        <div
+        <button
+          type="button"
+          aria-expanded={selectedMetric === "sun"}
           onClick={() => toggleMetric('sun')}
-          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer ${
+          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-sky-300 ${
             selectedMetric === 'sun' ? 'border-amber-400/60 ring-1 ring-amber-400/40 bg-zinc-900/70' : 'border-white/10 hover:border-white/20'
           }`}
         >
@@ -349,12 +358,14 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
               </div>
             </div>
           )}
-        </div>
+        </button>
 
         {/* ROW 1 - Card 2: Widoczność */}
-        <div
+        <button
+          type="button"
+          aria-expanded={selectedMetric === "visibility"}
           onClick={() => toggleMetric('visibility')}
-          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer ${
+          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-sky-300 ${
             selectedMetric === 'visibility' ? 'border-emerald-400/60 ring-1 ring-emerald-400/40 bg-zinc-900/70' : 'border-white/10 hover:border-white/20'
           }`}
         >
@@ -386,15 +397,17 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
               style={{ width: visibilityMeters === null ? '0%' : `${Math.min(100, Math.max(15, (visibilityMeters / 10000) * 100))}%` }}
             />
           </div>
-        </div>
+        </button>
 
         {/* Translucent Bubble for Row 1 */}
         {(selectedMetric === 'sun' || selectedMetric === 'visibility') && renderBubble(selectedMetric, selectedMetric === 'sun')}
 
         {/* ROW 2 - Card 3: Zachmurzenie */}
-        <div
+        <button
+          type="button"
+          aria-expanded={selectedMetric === "cloudiness"}
           onClick={() => toggleMetric('cloudiness')}
-          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer ${
+          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-sky-300 ${
             selectedMetric === 'cloudiness' ? 'border-sky-400/60 ring-1 ring-sky-400/40 bg-zinc-900/70' : 'border-white/10 hover:border-white/20'
           }`}
         >
@@ -423,12 +436,14 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
               style={{ width: `${Math.min(100, Math.max(10, cloudCoverInfo.percent))}%` }}
             />
           </div>
-        </div>
+        </button>
 
         {/* ROW 2 - Card 4: Wilgotność */}
-        <div
+        <button
+          type="button"
+          aria-expanded={selectedMetric === "humidity"}
           onClick={() => toggleMetric('humidity')}
-          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer ${
+          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-sky-300 ${
             selectedMetric === 'humidity' ? 'border-cyan-400/60 ring-1 ring-cyan-400/40 bg-zinc-900/70' : 'border-white/10 hover:border-white/20'
           }`}
         >
@@ -447,7 +462,7 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
               {Math.round(humidity)}%
             </div>
             <div className="text-[11px] text-zinc-400 mt-0.5 truncate">
-              Punkt rosy: {dewPoint}°
+              Punkt rosy: {formatTemp(dewPoint)}
             </div>
           </div>
 
@@ -457,15 +472,17 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
               style={{ width: `${humidity}%` }}
             />
           </div>
-        </div>
+        </button>
 
         {/* Translucent Bubble for Row 2 */}
         {(selectedMetric === 'cloudiness' || selectedMetric === 'humidity') && renderBubble(selectedMetric, selectedMetric === 'cloudiness')}
 
         {/* ROW 3 - Card 5: Indeks UV */}
-        <div
+        <button
+          type="button"
+          aria-expanded={selectedMetric === "uv"}
           onClick={() => toggleMetric('uv')}
-          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer ${
+          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-sky-300 ${
             selectedMetric === 'uv' ? 'border-yellow-400/60 ring-1 ring-yellow-400/40 bg-zinc-900/70' : 'border-white/10 hover:border-white/20'
           }`}
         >
@@ -494,12 +511,14 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
               style={{ width: `${Math.min(100, Math.round(((uvIndex ?? 0) / 11) * 100))}%` }}
             />
           </div>
-        </div>
+        </button>
 
         {/* ROW 3 - Card 6: Ciśnienie */}
-        <div
+        <button
+          type="button"
+          aria-expanded={selectedMetric === "pressure"}
           onClick={() => toggleMetric('pressure')}
-          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer ${
+          className={`relative overflow-hidden bg-zinc-900/50 backdrop-blur-2xl border rounded-2xl p-3.5 flex flex-col justify-between shadow-lg active:scale-[0.98] transition-all cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-sky-300 ${
             selectedMetric === 'pressure' ? 'border-purple-400/60 ring-1 ring-purple-400/40 bg-zinc-900/70' : 'border-white/10 hover:border-white/20'
           }`}
         >
@@ -528,7 +547,7 @@ function DetailsGridComponent({ hourlyData, dailyData, currentIdx, dailyIdx }: D
               style={{ width: pressure == null ? '0%' : `${Math.min(100, Math.max(10, ((pressure - 970) / 70) * 100))}%` }}
             />
           </div>
-        </div>
+        </button>
 
         {/* Translucent Bubble for Row 3 */}
         {(selectedMetric === 'uv' || selectedMetric === 'pressure') && renderBubble(selectedMetric, selectedMetric === 'uv')}

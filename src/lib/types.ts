@@ -6,6 +6,7 @@ export interface City {
   latitude: number | null;
   longitude: number | null;
   isGps: boolean;
+  locationSource?: 'gps' | 'last' | 'default';
   order?: number;
   subtitle?: string;
 }
@@ -41,10 +42,10 @@ export interface AirQualityData {
 
 export interface HourlyData {
   time: string[];
-  temperature_2m: number[];
+  temperature_2m: (number | null)[];
   apparent_temperature: number[];
   precipitation_probability: (number | null)[];
-  precipitation: number[];
+  precipitation: (number | null)[];
   weathercode: number[];
   windspeed_10m: number[];
   winddirection_10m: number[];
@@ -63,11 +64,11 @@ export interface HourlyData {
 export interface DailyData {
   time: string[];
   weathercode: number[];
-  temperature_2m_max: number[];
-  temperature_2m_min: number[];
+  temperature_2m_max: (number | null)[];
+  temperature_2m_min: (number | null)[];
   apparent_temperature_max: number[];
   apparent_temperature_min: number[];
-  precipitation_sum: number[];
+  precipitation_sum: (number | null)[];
   precipitation_probability_max: (number | null)[];
   windspeed_10m_max: number[];
   winddirection_10m_dominant: number[];

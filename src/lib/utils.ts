@@ -1,16 +1,50 @@
 import { City, HourlyData, DailyData, TemperatureUnit } from './types';
 
-export function formatTemp(celsius: number, unit: TemperatureUnit = 'C') {
+export function formatTemp(celsius: number | null | undefined, unit: TemperatureUnit = 'C') {
+  if (celsius == null || !Number.isFinite(celsius)) return '—';
   if (unit === 'F') {
     return `${Math.round(celsius * 9 / 5 + 32)}°`;
   }
   return `${Math.round(celsius)}°`;
 }
 
+export function getGappedChartPaths(
+  points: { x: number; y: number }[],
+  hasPoint: (index: number) => boolean,
+  spline: (points: { x: number; y: number }[]) => string,
+) {
+  const segments: { x: number; y: number }[][] = [];
+  let segment: { x: number; y: number }[] = [];
+  points.forEach((point, index) => {
+    if (hasPoint(index)) {
+      if (!segment.length) segments.push(segment);
+      segment.push(point);
+    } else {
+      segment = [];
+    }
+  });
+  const paths = segments.map(points => ({ points, line: spline(points) }));
+  return {
+    line: paths.map(({ line }) => line).join(' '),
+    area: (baseline: number) => paths.map(({ points, line }) =>
+      `${line} L ${points[points.length - 1].x} ${baseline} L ${points[0].x} ${baseline} Z`,
+    ).join(' '),
+  };
+}
+
 export function formatTime(isoString: string) {
   if (!isoString) return '';
-  const date = new Date(isoString);
-  return date.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  return isoString.slice(11, 16);
+}
+
+// The forecast sends calendar times without a zone. Use UTC to compare those clock readings.
+export function forecastWallTime(isoString: string) {
+  return Date.parse(`${isoString.slice(0, 16)}:00Z`);
+}
+
+export function formatForecastDateTime(isoString: string) {
+  const [year, month, day] = getDateKeyFromHour(isoString).split('-');
+  return `${day}.${month}.${year}, ${formatTime(isoString)}`;
 }
 
 export function getDateKeyFromHour(isoString: string) {
@@ -18,18 +52,23 @@ export function getDateKeyFromHour(isoString: string) {
   return isoString.split('T')[0];
 }
 
-export function getCurrentHourKey(timezone?: string) {
+export function getCurrentHourKey(timezone?: string, now = new Date()) {
   const opts: Intl.DateTimeFormatOptions = {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
-    hour12: false
+    hourCycle: 'h23',
   };
   if (timezone) opts.timeZone = timezone;
   
-  const formatter = new Intl.DateTimeFormat('sv-SE', opts);
-  const parts = formatter.formatToParts(new Date());
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat('sv-SE', opts);
+  } catch {
+    formatter = new Intl.DateTimeFormat('sv-SE', { ...opts, timeZone: 'UTC' });
+  }
+  const parts = formatter.formatToParts(now);
   let y = '', m = '', d = '', h = '';
   
   for (const part of parts) {
@@ -40,35 +79,28 @@ export function getCurrentHourKey(timezone?: string) {
   }
   
   if (!y || !m || !d || !h) {
-    return new Date().toISOString().substring(0, 13) + ':00';
+    return now.toISOString().substring(0, 13) + ':00';
   }
   return `${y}-${m}-${d}T${h}:00`;
 }
 
-export function getCurrentHourIndex(hourlyTimes: string[], timezone?: string) {
-  const currentKey = getCurrentHourKey(timezone);
-  const idx = hourlyTimes.findIndex(t => t.startsWith(currentKey));
-  if (idx !== -1) return idx;
-  
-  const now = new Date();
-  const nowTime = now.getTime();
-  let minDiff = Infinity;
-  let bestIdx = 0;
-  
-  hourlyTimes.forEach((t, i) => {
-    const diff = Math.abs(new Date(t).getTime() - nowTime);
-    if (diff < minDiff) {
-      minDiff = diff;
-      bestIdx = i;
-    }
-  });
-  
-  return bestIdx;
+export function getCurrentHourIndex(hourlyTimes: string[], timezone?: string, now?: Date) {
+  const currentKey = getCurrentHourKey(timezone, now);
+  return hourlyTimes.findIndex(t => t.startsWith(currentKey));
 }
 
-export function getDayLabel(isoDate: string, index: number, todayDateKey?: string) {
-  if (index === 0) return 'Dziś';
-  if (index === 1) return 'Jutro';
+export function getLastWeatherHourIndex(hourlyTimes: string[], timezone?: string, now?: Date) {
+  const currentKey = getCurrentHourKey(timezone, now);
+  for (let i = hourlyTimes.length - 1; i >= 0; i--) {
+    if (hourlyTimes[i].slice(0, 16) < currentKey) return i;
+  }
+  return -1;
+}
+
+export function getDayLabel(isoDate: string, todayDateKey: string) {
+  const offset = getDayOffset(todayDateKey, isoDate);
+  if (offset === 0) return 'Dziś';
+  if (offset === 1) return 'Jutro';
   
   const date = new Date(isoDate + 'T12:00:00Z');
   const days = ['Niedz.', 'Pon.', 'Wt.', 'Śr.', 'Czw.', 'Pt.', 'Sob.'];
@@ -78,15 +110,11 @@ export function getDayLabel(isoDate: string, index: number, todayDateKey?: strin
 export function getWeekdayLabel(dateKey: string) {
   const date = new Date(dateKey);
   const days = ['Niedziela', 'Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota'];
-  return days[date.getDay()];
+  return days[date.getUTCDay()];
 }
 
 export function getDayOffset(todayDateKey: string, dateKey: string) {
-  const d1 = new Date(todayDateKey);
-  const d2 = new Date(dateKey);
-  d1.setHours(0, 0, 0, 0);
-  d2.setHours(0, 0, 0, 0);
-  return Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+  return (dateKeyToUtcTime(dateKey) - dateKeyToUtcTime(todayDateKey)) / (1000 * 60 * 60 * 24);
 }
 
 export function dateKeyToUtcTime(dateKey: string) {
@@ -240,6 +268,9 @@ export function getWindColorTheme(speedKmh: number, gustsKmh: number = 0): WindC
   };
 }
 
+// Reuse the GPS forecast only while the new position is near the saved request.
+export const GPS_WEATHER_DISTANCE_KM = 5;
+
 export function gpsDistance(lat1: number, lon1: number, lat2: number, lon2: number) {
   const R = 6371; 
   const dLat = (lat2 - lat1) * Math.PI / 180;
@@ -291,13 +322,13 @@ export function getWeatherStoryline(hourlyData: HourlyData, currentIdx: number):
   return getDaySummary(hourlyData, currentIdx) || 'Stabilna pogoda w ciągu najbliższych godzin';
 }
 
-export function getSunArcProgress(sunriseIso?: string, sunsetIso?: string) {
+export function getSunArcProgress(sunriseIso?: string, sunsetIso?: string, utcOffsetSeconds = 0, now = Date.now()) {
   if (!sunriseIso || !sunsetIso) {
     return { progress: 0.5, isDay: true, countdown: 'Dzień', daylightStr: '--', solarPhase: 'Dzień' };
   }
-  const now = Date.now();
-  const rise = new Date(sunriseIso).getTime();
-  const set = new Date(sunsetIso).getTime();
+  const offsetMs = utcOffsetSeconds * 1000;
+  const rise = forecastWallTime(sunriseIso) - offsetMs;
+  const set = forecastWallTime(sunsetIso) - offsetMs;
   const isDay = now >= rise && now <= set;
   let progress = 0;
   let countdown = '';
@@ -425,6 +456,13 @@ export function getCityDisplayName(city: City): string {
     return city.subtitle.includes(',') ? city.subtitle.split(',')[0].trim() : city.subtitle;
   }
   return city.name;
+}
+
+export function getLocationSourceLabel(source: City['locationSource']) {
+  if (source === 'gps') return 'Pozycja GPS';
+  if (source === 'last') return 'Ostatnia pozycja';
+  if (source === 'default') return 'Lokalizacja domyślna';
+  return '';
 }
 
 export function getScrollableParent(element: HTMLElement | null): HTMLElement | null {

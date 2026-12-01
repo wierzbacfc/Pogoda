@@ -1,7 +1,7 @@
 'use client';
 
 import { HourlyData } from '@/lib/types';
-import { formatPrecipitationProbability, formatTemp, formatTime, getDateKeyFromHour } from '@/lib/utils';
+import { formatPrecipitationProbability, formatTemp, formatTime, getDateKeyFromHour, getDayLabel } from '@/lib/utils';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import { Clock, ChevronDown, ChevronUp, Droplets, Maximize2 } from 'lucide-react';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -9,18 +9,19 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 interface HourlyForecastProps {
   hourlyData: HourlyData;
   currentIdx: number;
-  onOpenLandscape?: () => void;
+  onOpenLandscape?: (hour?: string) => void;
 }
 
 function HourlyForecastComponent({ hourlyData, currentIdx, onOpenLandscape }: HourlyForecastProps) {
   const probabilityGradientId = useId();
   const scrollViewport = useRef<HTMLDivElement>(null);
   const scrollIndicator = useRef<HTMLDivElement>(null);
-  const [showDryChart, setShowDryChart] = useState(false);
+  const [showPrecipChart, setShowPrecipChart] = useState(false);
 
   const items = useMemo(() => {
     const arr = [];
-    let currentDayStr = getDateKeyFromHour(hourlyData.time[currentIdx]);
+    const todayDateKey = getDateKeyFromHour(hourlyData.time[currentIdx]);
+    let currentDayStr = todayDateKey;
 
     // Range: current hour to +36 hours
     const endIdx = Math.min(currentIdx + 36, hourlyData.time.length);
@@ -29,7 +30,7 @@ function HourlyForecastComponent({ hourlyData, currentIdx, onOpenLandscape }: Ho
       const dayStr = getDateKeyFromHour(timeStr);
 
       if (dayStr !== currentDayStr) {
-        arr.push({ type: 'separator', key: `sep-${i}`, text: 'JUTRO' });
+        arr.push({ type: 'separator', key: `sep-${i}`, text: getDayLabel(dayStr, todayDateKey).toLocaleUpperCase('pl-PL') });
         currentDayStr = dayStr;
       }
 
@@ -96,26 +97,49 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
   return d;
 }
 
-  // 12-hour precipitation forecast data (always computed for permanent visibility)
   const next12Precip = useMemo(() => {
     const sliceEnd = Math.min(currentIdx + 12, hourlyData.time.length);
-    const data = [];
-    let hasRain = false;
+    const data: { time: string; prob: number | null; amount: number | null; code: number | undefined }[] = [];
+    let showByDefault = false;
     let maxRain = 0;
 
     for (let i = currentIdx; i < sliceEnd; i++) {
       const prob = hourlyData.precipitation_probability?.[i] ?? null;
-      const amount = hourlyData.precipitation?.[i] || 0;
-      if ((prob ?? 0) >= 15 || amount > 0) hasRain = true;
-      if (amount > maxRain) maxRain = amount;
+      const amount = hourlyData.precipitation?.[i] ?? null;
+      if ((prob ?? 0) >= 15 || (amount ?? 0) >= 0.1) showByDefault = true;
+      maxRain = Math.max(maxRain, amount ?? 0);
       data.push({
         time: formatTime(hourlyData.time[i]),
         prob,
         amount,
+        code: hourlyData.weathercode?.[i],
       });
     }
 
-    return { data, maxRain, hasRain, hasMissingProb: data.some(col => col.prob === null) };
+    const hasMissingProb = data.some(col => col.prob === null);
+    const hasMissingAmount = data.some(col => col.amount === null);
+    const firstPrecip = data.find(col => (col.code ?? 0) >= 51 || (col.amount ?? 0) > 0)
+      ?? data.find(col => (col.prob ?? 0) > 0);
+    const partial = data.length < 12;
+    let summary = 'Brak opadów przez najbliższe 12 h';
+    if (firstPrecip) {
+      const code = firstPrecip.code ?? 0;
+      const phenomenon = code >= 95 ? 'Możliwa burza'
+        : [71, 73, 75, 77, 85, 86].includes(code) ? 'Możliwy śnieg'
+        : [56, 57, 66, 67].includes(code) ? 'Możliwe marznące opady'
+        : [51, 53, 55].includes(code) ? 'Możliwa mżawka'
+        : 'Możliwe opady';
+      const timing = firstPrecip === data[0] ? 'teraz' : `od ${firstPrecip.time}`;
+      summary = `${phenomenon} ${timing}${partial ? ` · dane na ${data.length} h` : ''}`;
+    } else if (!data.length) {
+      summary = 'Brak danych o opadach';
+    } else if (hasMissingProb || hasMissingAmount || data.some(col => col.code == null)) {
+      summary = `Niepełne dane o opadach${partial ? ` · dane na ${data.length} h` : ''}`;
+    } else if (partial) {
+      summary = `Brak opadów w prognozie na ${data.length} h`;
+    }
+
+    return { data, maxRain, showByDefault, hasMissingProb, hasMissingAmount, partial, summary };
   }, [hourlyData, currentIdx]);
 
   return (
@@ -130,7 +154,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
           <span className="text-[11px] text-zinc-300 font-medium whitespace-nowrap">36 h</span>
           {onOpenLandscape && (
             <button
-              onClick={onOpenLandscape}
+              onClick={() => onOpenLandscape()}
               className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 hover:bg-blue-500/25 active:scale-95 border border-blue-400/30 text-[11px] text-blue-200 font-semibold transition-all cursor-pointer shadow-xs"
               title="Otwórz pełny wykres szczegółowy"
             >
@@ -170,11 +194,16 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
           const isDay = hourlyData.is_day[i] === 1;
           const weatherCode = hourlyData.weathercode[i];
           const precipProb = hourlyData.precipitation_probability?.[i] ?? null;
+          const missingPrecipAmount = hourlyData.precipitation?.[i] == null;
 
           return (
-            <div
+            <button
+              type="button"
+              onClick={onOpenLandscape ? () => onOpenLandscape(hourlyData.time[i]) : undefined}
+              disabled={!onOpenLandscape}
+              aria-label={`Szczegóły pogody o ${formatTime(hourlyData.time[i])}`}
               key={item.key}
-              className={`flex-shrink-0 w-[calc((100%_-_2.25rem)/6.5)] min-w-10 max-w-16 flex flex-col items-center gap-1.5 py-2 px-0.5 rounded-2xl transition-all ${
+              className={`flex-shrink-0 w-[calc((100%_-_2.25rem)/6.5)] min-w-10 max-w-16 flex flex-col items-center gap-1.5 py-2 px-0.5 rounded-2xl transition-all focus-visible:outline-2 focus-visible:outline-sky-300 focus-visible:-outline-offset-2 ${
                 isActive
                   ? 'bg-blue-500/25 border border-blue-400/50 shadow-[0_0_16px_rgba(59,130,246,0.35)]'
                   : 'bg-white/[0.04] border border-white/[0.06] hover:bg-white/[0.08] active:scale-95 cursor-pointer'
@@ -196,7 +225,9 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
               </span>
 
               {/* Micro badge: Clean Rain probability (no confusing 'k') */}
-              {precipProb === null ? (
+              {missingPrecipAmount ? (
+                <span className="text-[10px] text-zinc-300 font-mono" title="Brak danych o ilości opadów">— mm</span>
+              ) : precipProb === null ? (
                 <span className="text-[10px] text-zinc-300 font-mono" title="Brak danych o szansie opadów">—</span>
               ) : precipProb >= 15 ? (
                 <span className="text-[10px] text-cyan-300 font-bold tabular-nums flex items-center gap-0.5">
@@ -206,7 +237,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
               ) : (
                 <span className="text-[10px] text-zinc-400 font-mono">·</span>
               )}
-            </div>
+            </button>
           );
         })}
       </div>
@@ -216,27 +247,31 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
 
       {/* Hybrid Precipitation Chart: Compact single-line summary when dry, full chart when rain is expected or expanded */}
       <div className="pt-2 border-t border-white/5 animate-in fade-in duration-300">
-        {!next12Precip.hasRain && !showDryChart ? (
+        {!next12Precip.showByDefault && !showPrecipChart ? (
           <button
             type="button"
-            onClick={() => setShowDryChart(true)}
+            onClick={() => setShowPrecipChart(true)}
+            disabled={!next12Precip.data.length}
             aria-expanded={false}
             className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-black/15 hover:bg-black/25 border border-white/10 text-left transition-all cursor-pointer active:scale-[0.99]"
           >
             <div className="flex items-center gap-2 min-w-0">
               <Droplets size={13} className="text-zinc-400 shrink-0" />
-              <span className="text-[11px] font-medium text-zinc-200 truncate">
-                Brak opadów przez najbliższe 12 h
+              <span className="text-[11px] font-medium text-zinc-200">
+                {next12Precip.summary}
               </span>
             </div>
-            <span className="text-[10px] font-semibold text-zinc-400 shrink-0 flex items-center gap-1">
+            {next12Precip.data.length > 0 && <span className="text-[10px] font-semibold text-zinc-400 shrink-0 flex items-center gap-1">
               Wykres
               <ChevronDown size={12} />
-            </span>
+            </span>}
           </button>
         ) : (
         /* Chart Card */
         <div className="bg-black/15 border border-white/10 rounded-2xl p-2 flex flex-col gap-1.5 relative overflow-hidden">
+          {next12Precip.partial && next12Precip.showByDefault && (
+            <p className="text-[11px] text-zinc-300">Dane o opadach na {next12Precip.data.length} h</p>
+          )}
           {/* Main Visualizer Area (SVG + Overlayed Bars) */}
           <div className="relative h-20 w-full">
             <span className="absolute right-0 top-[15.8%] -translate-y-1/2 text-[10px] tabular-nums text-zinc-200">100%</span>
@@ -285,15 +320,15 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                     const last = points[points.length - 1];
                     return (
                       <g key={first.x}>
-                        {next12Precip.hasRain && <path d={`${spline} L ${last.x} 64 L ${first.x} 64 Z`} fill={`url(#${probabilityGradientId})`} />}
+                        {next12Precip.showByDefault && <path d={`${spline} L ${last.x} 64 L ${first.x} 64 Z`} fill={`url(#${probabilityGradientId})`} />}
                         <path
                           d={spline}
                           fill="none"
                           stroke="#22d3ee"
-                          strokeWidth={next12Precip.hasRain ? '2' : '1.2'}
+                          strokeWidth={next12Precip.showByDefault ? '2' : '1.2'}
                           strokeLinecap="round"
                           strokeLinejoin="round"
-                          className={next12Precip.hasRain ? 'drop-shadow-[0_0_6px_rgba(34,211,238,0.8)]' : 'opacity-40'}
+                          className={next12Precip.showByDefault ? 'drop-shadow-[0_0_6px_rgba(34,211,238,0.8)]' : 'opacity-40'}
                         />
                       </g>
                     );
@@ -337,12 +372,13 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                 const maxRainCap = Math.max(1.5, Math.ceil((next12Precip.maxRain || 0) * 1.25 * 10) / 10);
 
                 return next12Precip.data.map((col, idx) => {
-                  const hasAmount = col.amount > 0;
+                  const amount = col.amount ?? 0;
+                  const hasAmount = amount > 0;
                   const barHeight = hasAmount
-                    ? Math.max(8, Math.min(38, Math.round((col.amount / maxRainCap) * 36)))
+                    ? Math.max(8, Math.min(38, Math.round((amount / maxRainCap) * 36)))
                     : 3;
-                  const mmLabel = hasAmount
-                    ? col.amount.toFixed(1)
+                  const mmLabel = col.amount === null ? '—' : hasAmount
+                    ? amount < 0.1 ? '<0,1' : amount.toFixed(1)
                     : (col.prob ?? 0) >= 20
                     ? '0'
                     : '·';
@@ -369,7 +405,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                             ? 'bg-gradient-to-t from-blue-700/80 to-blue-500/60 border-t border-x border-blue-400/40 shadow-[0_0_8px_rgba(59,130,246,0.3)]'
                             : 'bg-white/[0.04] rounded-full'
                         }`}
-                        style={{ height: `${barHeight}px` }}
+                        style={{ height: col.amount === null ? 0 : `${barHeight}px` }}
                       />
                     </div>
                   );
@@ -381,7 +417,7 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
           {/* Hour Labels Row */}
           <div className="grid grid-cols-12 text-center pl-1 pr-9">
             {next12Precip.data.map((col, idx) => {
-              const isHighlight = (col.prob ?? 0) >= 30 || col.amount > 0;
+              const isHighlight = (col.prob ?? 0) >= 30 || (col.amount ?? 0) > 0;
               return (
                 <span
                   key={idx}
@@ -406,10 +442,10 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
                 <span className="w-3.5 h-0.5 rounded-full bg-cyan-400 shadow-[0_0_4px_rgba(34,211,238,0.8)] inline-block" />
                 <span>Szansa opadów (%)</span>
               </div>
-              {!next12Precip.hasRain && (
+              {!next12Precip.showByDefault && (
                 <button
                   type="button"
-                  onClick={() => setShowDryChart(false)}
+                  onClick={() => setShowPrecipChart(false)}
                   aria-expanded={true}
                   className="text-[10px] font-semibold text-zinc-300 hover:text-white flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-white/5 hover:bg-white/10 cursor-pointer"
                 >
@@ -422,6 +458,9 @@ function getSvgSpline(points: { x: number; y: number }[]): string {
 
           {next12Precip.hasMissingProb && (
             <p className="text-[11px] text-zinc-300">Przerwa na linii oznacza brak danych o szansie opadów.</p>
+          )}
+          {next12Precip.hasMissingAmount && (
+            <p className="text-[11px] text-zinc-300">Kreska oznacza brak danych o ilości opadów.</p>
           )}
         </div>
         )}

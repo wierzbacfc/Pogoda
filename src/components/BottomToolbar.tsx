@@ -267,8 +267,8 @@ function BottomToolbarComponent({
               onOpenSolarHorizon?.();
             }}
             className="w-10 h-10 rounded-full bg-amber-500/15 hover:bg-amber-500/25 active:scale-90 border border-amber-400/35 flex items-center justify-center text-amber-300 transition-all shadow-[0_0_14px_rgba(251,191,36,0.2)] cursor-pointer"
-            title="Promień Słońca i Horyzont"
-            aria-label="Promień Słońca i Horyzont"
+            title="Nasłonecznienie"
+            aria-label="Nasłonecznienie"
           >
             <Sun size={18} strokeWidth={2.3} className="text-amber-400" />
           </button>

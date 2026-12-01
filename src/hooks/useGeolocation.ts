@@ -1,114 +1,90 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { reverseGeocode } from '@/lib/api';
+import { gpsDistance, GPS_WEATHER_DISTANCE_KM } from '@/lib/utils';
+import type { City } from '@/lib/types';
 
 const LAST_KNOWN_GPS_KEY = 'wpwa_last_known_gps';
+const DEFAULT_CITY: City = {
+  id: 'gps',
+  name: 'Poznań',
+  latitude: 52.4064,
+  longitude: 16.9252,
+  isGps: true,
+  locationSource: 'default',
+};
 
-export function useGeolocation(): {
-  coords: { latitude: number; longitude: number } | null;
-  loading: boolean;
-  error: string | null;
-  retry: () => void;
-  cityName: string | null;
-} {
-  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem(LAST_KNOWN_GPS_KEY);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (parsed && typeof parsed.latitude === 'number' && typeof parsed.longitude === 'number') {
-            return parsed;
-          }
-        }
-      } catch (_) {}
-    }
-    return { latitude: 52.4064, longitude: 16.9252 };
-  });
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [cityName, setCityName] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('wpwa_last_known_gps_city');
-        if (cached) return cached;
-      } catch (_) {}
-    }
-    return 'Poznań';
-  });
+function readLastLocation(): City {
+  try {
+    const stored = JSON.parse(localStorage.getItem(LAST_KNOWN_GPS_KEY) ?? 'null');
+    if (!Number.isFinite(stored?.latitude) || !Number.isFinite(stored?.longitude)) return DEFAULT_CITY;
+    const name = 'name' in stored ? stored.name : localStorage.getItem('wpwa_last_known_gps_city');
+    return {
+      ...DEFAULT_CITY,
+      name: typeof name === 'string' && name.trim() ? name : 'Moja lokalizacja',
+      latitude: stored.latitude,
+      longitude: stored.longitude,
+      locationSource: 'last',
+    };
+  } catch {
+    return DEFAULT_CITY;
+  }
+}
 
-  const fetchCityName = async (lat: number, lon: number) => {
-    try {
-      const city = await reverseGeocode(lat, lon);
-      setCityName(city);
-      if (city) {
-        try {
-          localStorage.setItem('wpwa_last_known_gps_city', city);
-        } catch (_) {}
-      }
-    } catch (err) {
-      console.error('Failed to reverse geocode:', err);
-    }
-  };
+export function useGeolocation() {
+  const [city, setCity] = useState(DEFAULT_CITY);
+  const [ready, setReady] = useState(false);
+  const latestCity = useRef(DEFAULT_CITY);
+  const requestId = useRef(0);
 
-  const requestLocation = useCallback(() => {
-    if (typeof window === 'undefined' || !navigator.geolocation) {
-      // Brak GPS włączamy z cache, jeśli puste to Poznań jest już ustawiony
-      const cached = localStorage.getItem(LAST_KNOWN_GPS_KEY);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          setCoords(parsed);
-          fetchCityName(parsed.latitude, parsed.longitude);
-        } catch (e) {}
-      }
-      return;
-    }
-
-    // Nie ustawiamy setLoading(true) żeby nie blokować UI w razie wolnego GPS
-    setError(null);
-
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        const newCoords = { latitude, longitude };
-        setCoords(newCoords);
-        localStorage.setItem(LAST_KNOWN_GPS_KEY, JSON.stringify(newCoords));
-        fetchCityName(latitude, longitude);
-        setLoading(false);
-      },
-      (err) => {
-        console.warn('Geolocation error:', err.message);
-        try {
-          const cached = localStorage.getItem(LAST_KNOWN_GPS_KEY);
-          if (cached) {
-            const parsed = JSON.parse(cached);
-            setCoords(parsed);
-            fetchCityName(parsed.latitude, parsed.longitude);
-            setError('Używam ostatniej znanej lokalizacji.');
-          } else {
-            setCoords({ latitude: 52.4064, longitude: 16.9252 });
-            fetchCityName(52.4064, 16.9252);
-            setError('Brak uprawnień GPS. Używam domyślnej lokalizacji.');
-          }
-        } catch (e) {
-          setCoords({ latitude: 52.4064, longitude: 16.9252 });
-          fetchCityName(52.4064, 16.9252);
-          setError('Brak uprawnień GPS.');
-        }
-        setLoading(false);
-      },
-      {
-        timeout: 10000,
-        maximumAge: 300000,
-      }
-    );
+  const updateCity = useCallback((nextCity: City) => {
+    latestCity.current = nextCity;
+    setCity(nextCity);
   }, []);
 
-  useEffect(() => {
-    requestLocation();
-  }, [requestLocation]);
+  const retry = useCallback(() => {
+    if (!navigator.geolocation || !window.isSecureContext) return;
+    const id = ++requestId.current;
 
-  return { coords, loading, error, retry: requestLocation, cityName };
+    navigator.geolocation.getCurrentPosition(
+      async ({ coords: { latitude, longitude } }) => {
+        if (id !== requestId.current) return;
+        const previous = latestCity.current;
+        const nearby = previous.latitude !== null && previous.longitude !== null &&
+          gpsDistance(previous.latitude, previous.longitude, latitude, longitude) < GPS_WEATHER_DISTANCE_KM;
+        const nextCity: City = {
+          ...previous,
+          name: nearby ? previous.name : 'Moja lokalizacja',
+          latitude,
+          longitude,
+          locationSource: 'gps',
+        };
+        const save = (location: City) => {
+          updateCity(location);
+          try {
+            localStorage.setItem(LAST_KNOWN_GPS_KEY, JSON.stringify({ latitude, longitude, name: location.name }));
+          } catch {}
+        };
+        save(nextCity);
+        const name = await reverseGeocode(latitude, longitude);
+        if (name && id === requestId.current) save({ ...nextCity, name });
+      },
+      () => {
+        if (id !== requestId.current) return;
+        const previous = latestCity.current;
+        if (previous.locationSource === 'gps') updateCity({ ...previous, locationSource: 'last' });
+      },
+      { timeout: 10_000, maximumAge: 300_000 },
+    );
+  }, [updateCity]);
+
+  useEffect(() => {
+    updateCity(readLastLocation());
+    setReady(true);
+    retry();
+    return () => { requestId.current++; };
+  }, [retry, updateCity]);
+
+  return { city, ready, retry };
 }

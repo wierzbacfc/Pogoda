@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { WeatherResult, City } from '@/lib/types';
 import { registerModalHistory } from '@/lib/modal-history';
-import { getCurrentHourIndex, degreesToCardinal, formatPrecipitationProbability, getCloudCoverInfo, formatTime, getMoonPhaseInfo } from '@/lib/utils';
+import { getCurrentHourIndex, degreesToCardinal, formatPrecipitationProbability, getGappedChartPaths, formatTemp, getCloudCoverInfo, formatTime, forecastWallTime, getMoonPhaseInfo } from '@/lib/utils';
 import { getWeatherInfo } from '@/lib/weather-codes';
 import { WeatherIcon, getWeatherIconFile, getBasePath } from '@/components/ui/WeatherIcon';
 import {
@@ -29,6 +29,7 @@ interface LandscapeChartProps {
   weather?: WeatherResult;
   onClose: () => void;
   isManualOpen?: boolean;
+  initialHour?: string;
 }
 
 // Bezier Spline generator for smooth SVG curves
@@ -196,7 +197,7 @@ function getSmoothWindColor(speed: number): string {
   return interpolateMultiStops(speed, WIND_COLOR_STOPS);
 }
 
-export function LandscapeChart({ city, weather, onClose, isManualOpen = false }: LandscapeChartProps) {
+export function LandscapeChart({ city, weather, onClose, isManualOpen = false, initialHour }: LandscapeChartProps) {
   const days = 7;
   const [activeHourIdx, setActiveHourIdx] = useState<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
@@ -213,7 +214,9 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
   const justFinishedDraggingRef = useRef<boolean>(false);
   const dragDistanceRef = useRef<number>(0);
 
+  const chartRootRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const visibleDateRef = useRef<HTMLSpanElement>(null);
   const hudRef = useRef<HTMLDivElement>(null);
   const autoDismissTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -284,15 +287,17 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
 
     for (let i = startIdx; i < maxIdx; i++) {
       const timeStr = weather.hourly.time[i];
-      const date = new Date(timeStr);
+      const wallDate = new Date(forecastWallTime(timeStr));
+      const date = new Date(wallDate.getTime() - (weather.utc_offset_seconds ?? 0) * 1000);
       const dayKey = timeStr.split('T')[0];
       const isNewDay = i === currentIdx || dayKey !== prevDayKey;
       prevDayKey = dayKey;
 
-      const hourNum = date.getHours();
-      const hourStr = date.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
-      const dayName = date.toLocaleDateString('pl-PL', { weekday: 'short' });
-      const fullDate = date.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' });
+      const hourNum = wallDate.getUTCHours();
+      const hourStr = formatTime(timeStr);
+      const dayName = wallDate.toLocaleDateString('pl-PL', { weekday: 'short', timeZone: 'UTC' });
+      const fullDate = wallDate.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+      const shortDate = `${dayName} ${dayKey.slice(8, 10)}.${dayKey.slice(5, 7)}`;
 
       // Option B: Weighted Optical Sun Index (0-100%)
       // High clouds (Cirrus) are ice crystals: block only ~20%
@@ -327,13 +332,17 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
         dayKey,
         dayName,
         fullDate,
+        shortDate,
         isNewDay,
         hourNum,
         hourStr,
         isCurrent: i === currentIdx,
         temp: Math.round(weather.hourly.temperature_2m[i] ?? 0),
+        hasTemp: weather.hourly.temperature_2m[i] != null,
         apparentTemp: Math.round(weather.hourly.apparent_temperature?.[i] ?? weather.hourly.temperature_2m[i] ?? 0),
+        hasApparentTemp: weather.hourly.apparent_temperature?.[i] != null,
         precipAmount: weather.hourly.precipitation?.[i] ?? 0,
+        hasPrecipAmount: weather.hourly.precipitation?.[i] != null,
         precipProb: weather.hourly.precipitation_probability?.[i] ?? null,
         weathercode: weather.hourly.weathercode[i] ?? 0,
         isDay: isDayHour,
@@ -379,19 +388,20 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
 
     let dayCount = 0;
     byDay.forEach((indices, dKey) => {
-      let maxIdx = indices[0];
-      let minIdx = indices[0];
+      let maxIdx = -1;
+      let minIdx = -1;
       let pSum = 0;
 
       indices.forEach((idx) => {
         const h = hours[idx];
         pSum += h.precipAmount;
-        if (h.temp > hours[maxIdx].temp) maxIdx = idx;
-        if (h.temp < hours[minIdx].temp) minIdx = idx;
+        if (!h.hasTemp) return;
+        if (maxIdx < 0 || h.temp > hours[maxIdx].temp) maxIdx = idx;
+        if (minIdx < 0 || h.temp < hours[minIdx].temp) minIdx = idx;
       });
 
-      maxIndices.add(maxIdx);
-      minIndices.add(minIdx);
+      if (maxIdx >= 0) maxIndices.add(maxIdx);
+      if (minIdx >= 0) minIndices.add(minIdx);
 
       const firstH = hours[indices[0]];
       const capDayName = firstH.dayName.charAt(0).toUpperCase() + firstH.dayName.slice(1).replace('.', '');
@@ -404,7 +414,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
         dayName: capDayName,
       });
 
-      const dayDateStr = `${firstH.date.getDate().toString().padStart(2, '0')}.${(firstH.date.getMonth() + 1).toString().padStart(2, '0')}`;
+      const dayDateStr = `${dKey.slice(8, 10)}.${dKey.slice(5, 7)}`;
       timelineSpans.push({
         dayKey: dKey,
         label: dayCount === 0 ? `Dziś, ${dayDateStr}` : `${capDayName}, ${dayDateStr}`,
@@ -423,9 +433,12 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
     if (hours.length === 0) {
       return { minTemp: 0, maxTemp: 0, maxRain: 1, totalRain: 0, maxWind: 0, maxGust: 0 };
     }
-    const temps = hours.map((h) => h.temp);
-    const minTemp = Math.min(...temps);
-    const maxTemp = Math.max(...temps);
+    const temps = [
+      ...hours.filter(h => h.hasTemp).map(h => h.temp),
+      ...hours.filter(h => h.hasApparentTemp).map(h => h.apparentTemp),
+    ];
+    const minTemp = temps.length ? Math.min(...temps) : 0;
+    const maxTemp = temps.length ? Math.max(...temps) : 0;
     const rainList = hours.map((h) => h.precipAmount);
     const maxRain = Math.max(1.5, ...rainList);
     const totalRain = rainList.reduce((a, b) => a + b, 0);
@@ -434,6 +447,8 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
 
     return { minTemp, maxTemp, maxRain, totalRain, maxWind, maxGust };
   }, [hours]);
+  const strongestWindIndex = hours.findIndex(hour => hour.windSpeed === stats.maxWind);
+  const strongestGustIndex = hours.findIndex(hour => hour.windGusts === stats.maxGust);
 
     // Compute exact sunrise and sunset markers across the displayed time range
   const sunEvents = useMemo(() => {
@@ -448,12 +463,12 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
     const addEvents = (list: string[], type: 'sunrise' | 'sunset') => {
       for (const isoStr of list) {
         if (!isoStr) continue;
-        const d = new Date(isoStr);
+        const d = new Date(forecastWallTime(isoStr) - (weather.utc_offset_seconds ?? 0) * 1000);
         const ms = d.getTime();
         if (ms >= startMs && ms <= endMs) {
           const fractionalHours = (ms - startMs) / (3600 * 1000);
           const x = fractionalHours * colWidth;
-          const timeStr = d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+          const timeStr = formatTime(isoStr);
           events.push({ type, timeStr, x, date: d });
         }
       }
@@ -464,7 +479,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
 
     events.sort((a, b) => a.x - b.x);
     return events;
-  }, [weather?.daily, hours, colWidth]);
+  }, [weather?.daily, weather?.utc_offset_seconds, hours, colWidth]);
 
   // Continuous Seamless Day/Night Atmosphere Gradient stops across the full time range
   const atmosphereStops = useMemo(() => {
@@ -691,6 +706,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
   const isRotated = isManualOpen && isPortraitViewport;
 
   const onCloseRef = useRef(onClose);
+  const hasHours = hours.length > 0;
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
@@ -698,29 +714,40 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const handleOrientationCheck = () => {
-      const updateDims = () => {
-        setIsPortraitViewport(window.innerWidth < window.innerHeight);
-        setViewportDims({ w: window.innerWidth, h: window.innerHeight });
-      };
-      updateDims();
-      // Multi-tick update to compensate for asynchronous viewport reflow on mobile rotation
-      const t1 = setTimeout(updateDims, 60);
-      const t2 = setTimeout(updateDims, 180);
-      return () => {
-        clearTimeout(t1);
-        clearTimeout(t2);
-      };
+    const container = chartRootRef.current?.parentElement;
+    const updateDims = () => {
+      setIsPortraitViewport(window.innerWidth < window.innerHeight);
+      // The fullscreen dialog can be narrower than innerWidth when a scrollbar takes up space.
+      const w = container?.clientWidth || window.innerWidth;
+      const h = container?.clientHeight || window.innerHeight;
+      setViewportDims(previous => previous.w === w && previous.h === h ? previous : { w, h });
     };
 
+    let firstCheck = 0;
+    let secondCheck = 0;
+    const handleOrientationCheck = () => {
+      updateDims();
+      // Multi-tick update to compensate for asynchronous viewport reflow on mobile rotation
+      window.clearTimeout(firstCheck);
+      window.clearTimeout(secondCheck);
+      firstCheck = window.setTimeout(updateDims, 60);
+      secondCheck = window.setTimeout(updateDims, 180);
+    };
+
+    const observer = new ResizeObserver(updateDims);
+    if (container) observer.observe(container);
+    updateDims();
     window.addEventListener('resize', handleOrientationCheck);
     window.addEventListener('orientationchange', handleOrientationCheck);
 
     return () => {
+      observer.disconnect();
+      window.clearTimeout(firstCheck);
+      window.clearTimeout(secondCheck);
       window.removeEventListener('resize', handleOrientationCheck);
       window.removeEventListener('orientationchange', handleOrientationCheck);
     };
-  }, []);
+  }, [hasHours]);
 
   // Android Back Gesture & Browser Navigation handling via shared modal history stack
   // (safe against React StrictMode double-mount and nested modals).
@@ -728,20 +755,65 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
     return registerModalHistory('landscape-chart', () => onCloseRef.current());
   }, []);
 
-  // Auto-scroll to current hour ("Teraz") on mount (centered in viewport)
+  const initialHourIndex = initialHour ? hours.findIndex(hour => hour.timeStr === initialHour) : -1;
+  const scrollTargetIndex = initialHourIndex >= 0 ? initialHourIndex : currentHourArrayIdx;
+  const scrollToHour = useCallback((index: number, behavior: ScrollBehavior = 'auto') => {
+    const track = scrollContainerRef.current;
+    if (!track || index < 0) return;
+    const paddingLeft = Number.parseFloat(getComputedStyle(track).paddingLeft);
+    track.scrollTo({ left: paddingLeft + (index + 0.5) * colWidth - track.clientWidth / 2, behavior });
+  }, [colWidth]);
+
   useEffect(() => {
-    if (currentHourArrayIdx >= 0 && scrollContainerRef.current) {
-      const doScroll = () => {
-        if (!scrollContainerRef.current) return;
-        const containerW = scrollContainerRef.current.clientWidth || window.innerWidth;
-        const targetScrollLeft = Math.max(0, currentHourArrayIdx * colWidth + colWidth / 2 - containerW / 2);
-        scrollContainerRef.current.scrollTo({ left: targetScrollLeft, behavior: 'smooth' });
-      };
-      requestAnimationFrame(doScroll);
+    const track = scrollContainerRef.current;
+    const date = visibleDateRef.current;
+    if (!track || !date || hours.length === 0) return;
+
+    let frame = 0;
+    let width = track.clientWidth;
+    let paddingLeft = Number.parseFloat(getComputedStyle(track).paddingLeft);
+    const updateDate = () => {
+      frame = 0;
+      const left = track.scrollLeft - paddingLeft;
+      const firstIndex = Math.max(0, Math.min(hours.length - 1, Math.ceil(left / colWidth - 0.5)));
+      const lastIndex = Math.max(firstIndex, Math.min(hours.length - 1, Math.floor((left + width) / colWidth - 0.5)));
+      const first = hours[firstIndex];
+      const last = hours[lastIndex];
+      const label = first.dayKey === last.dayKey ? first.fullDate : `${first.shortDate} – ${last.shortDate}`;
+      if (date.textContent !== label) date.textContent = label;
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(updateDate);
+    };
+    const observer = new ResizeObserver(() => {
+      width = track.clientWidth;
+      paddingLeft = Number.parseFloat(getComputedStyle(track).paddingLeft);
+      onScroll();
+    });
+    updateDate();
+    observer.observe(track);
+    track.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      track.removeEventListener('scroll', onScroll);
+    };
+  }, [hours, colWidth]);
+
+  useEffect(() => {
+    if (scrollTargetIndex >= 0 && scrollContainerRef.current) {
+      const doScroll = () => scrollToHour(scrollTargetIndex);
+      const frame = requestAnimationFrame(doScroll);
       const timer = setTimeout(doScroll, 100);
-      return () => clearTimeout(timer);
+      return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
     }
-  }, [currentHourArrayIdx, colWidth]);
+  }, [scrollTargetIndex, scrollToHour]);
+
+  useEffect(() => {
+    if (initialHourIndex < 0) return;
+    activeHourIdxRef.current = initialHourIndex;
+    setActiveHourIdx(initialHourIndex);
+  }, [initialHourIndex]);
 
   const closeHud = useCallback(() => {
     if (activeHourIdx === null || isClosingRef.current) return;
@@ -825,20 +897,20 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
     }
     
     const elTemp = hudRef.current.querySelector('[data-hud="temp"]');
-    if (elTemp) elTemp.textContent = `${h.temp}°`;
+    if (elTemp) elTemp.textContent = formatTemp(h.hasTemp ? h.temp : null);
     const elApparent = hudRef.current.querySelector('[data-hud="apparent"]');
     if (elApparent) {
-      elApparent.textContent = `odcz. ${h.apparentTemp}°`;
+      elApparent.textContent = `odcz. ${formatTemp(h.hasApparentTemp ? h.apparentTemp : null)}`;
       elApparent.className = 'text-zinc-400 ml-1';
     }
     
     const elCloudCover = hudRef.current.querySelector('[data-hud="cloud-cover"]');
-    if (elCloudCover) elCloudCover.textContent = h.isDay ? `${h.sunPercent}% słońce` : `${h.cloudCover}%`;
+    if (elCloudCover) elCloudCover.textContent = `${h.cloudCover}%`;
     const elCloudLabel = hudRef.current.querySelector('[data-hud="cloud-label"]');
     if (elCloudLabel) elCloudLabel.textContent = cloudInfo.label;
     
     const elPrecipAmt = hudRef.current.querySelector('[data-hud="precip-amt"]');
-    if (elPrecipAmt) elPrecipAmt.textContent = h.precipAmount > 0 ? `${h.precipAmount.toFixed(1)} mm` : '0.0 mm';
+    if (elPrecipAmt) elPrecipAmt.textContent = h.hasPrecipAmount ? `${h.precipAmount.toFixed(1)} mm` : '— mm';
     const elPrecipProb = hudRef.current.querySelector('[data-hud="precip-prob"]');
     if (elPrecipProb) elPrecipProb.textContent = h.precipProb === null ? 'Brak danych o szansie' : `${formatPrecipitationProbability(h.precipProb)} szans`;
     
@@ -867,15 +939,15 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
     const sunriseIso = weather?.daily?.sunrise?.find((s) => s.startsWith(h.dayKey));
     const sunsetIso = weather?.daily?.sunset?.find((s) => s.startsWith(h.dayKey));
     const sunriseStr = sunriseIso
-      ? new Date(sunriseIso).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
+      ? formatTime(sunriseIso)
       : '--:--';
     const sunsetStr = sunsetIso
-      ? new Date(sunsetIso).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
+      ? formatTime(sunsetIso)
       : '--:--';
 
     let daylightDurationStr = '--h --m';
     if (sunriseIso && sunsetIso) {
-      const diffMs = new Date(sunsetIso).getTime() - new Date(sunriseIso).getTime();
+      const diffMs = forecastWallTime(sunsetIso) - forecastWallTime(sunriseIso);
       if (diffMs > 0) {
         const totalMinutes = Math.floor(diffMs / (60 * 1000));
         const dh = Math.floor(totalMinutes / 60);
@@ -896,6 +968,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
 
     const elDayMarker = hudRef.current.querySelector<HTMLElement>('[data-hud="day-marker"]');
     if (elDayMarker) {
+      elDayMarker.hidden = !h.hasTemp;
       elDayMarker.style.left = `calc(${tempPosPct}% - 3px)`;
     }
 
@@ -984,6 +1057,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
           if (hourX > sl + cw - 50) scrollContainerRef.current.scrollBy({ left: colWidth * 3, behavior: 'smooth' });
         }
       } else if (e.key === 'Escape') {
+        e.preventDefault();
         closeHud();
       }
     };
@@ -1287,6 +1361,14 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
 
   if (!weather || hours.length === 0) return null;
 
+  // Wide badges and their shadows need more than one 26 px column around a priority label.
+  const hasLabelRoom = (index: number) =>
+    index === activeHourIdx || index === currentHourArrayIdx || (
+      (activeHourIdx === null || Math.abs(index - activeHourIdx) > 1) &&
+      Math.abs(index - currentHourArrayIdx) > 1
+    );
+  const priorityLabelsAreAdjacent = activeHourIdx !== null && Math.abs(activeHourIdx - currentHourArrayIdx) === 1;
+
   const availableWidth = typeof window !== 'undefined'
     ? Math.max(viewportDims.w, viewportDims.h) - 16
     : 600;
@@ -1318,23 +1400,25 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
     isotherms.push({ temp: t, y: getTempY(t) });
   }
 
-  const tempSplineD = getSvgSpline(tempPoints);
+  const tempPaths = getGappedChartPaths(tempPoints, index => hours[index].hasTemp, getSvgSpline);
+  const tempSplineD = tempPaths.line;
   const firstX = tempPoints[0]?.x ?? 0;
   const lastX = tempPoints[tempPoints.length - 1]?.x ?? chartWidth;
   const tempBaseY = panelHeight - 6;
-  const tempAreaD = `${tempSplineD} L ${lastX.toFixed(1)} ${tempBaseY} L ${firstX.toFixed(1)} ${tempBaseY} Z`;
+  const tempAreaD = tempPaths.area(tempBaseY);
 
-  // Apparent Temperature curve & ambient background (no text values, background only)
+  // Apparent temperature curve and ambient background
   const apparentPoints = hours.map((h, i) => ({
     x: i * colWidth + colWidth / 2,
     y: getTempY(h.apparentTemp),
   }));
-  const apparentSplineD = getSvgSpline(apparentPoints);
-  const apparentAreaD = `${apparentSplineD} L ${lastX.toFixed(1)} ${tempBaseY} L ${firstX.toFixed(1)} ${tempBaseY} Z`;
+  const apparentPaths = getGappedChartPaths(apparentPoints, index => hours[index].hasApparentTemp, getSvgSpline);
+  const apparentSplineD = apparentPaths.line;
+  const apparentAreaD = apparentPaths.area(tempBaseY);
 
   // Clip paths to isolate difference regions between actual and apparent temperature
-  const clipAboveTempD = `${tempSplineD} L ${lastX.toFixed(1)} 0 L ${firstX.toFixed(1)} 0 Z`;
-  const clipAboveApparentD = `${apparentSplineD} L ${lastX.toFixed(1)} 0 L ${firstX.toFixed(1)} 0 Z`;
+  const clipAboveTempD = tempPaths.area(0);
+  const clipAboveApparentD = apparentPaths.area(0);
 
   // Chart 2: Wind, Gusts & Cloud Cover (viewBox height: panelHeight)
   const windBaseY = panelHeight - 25;
@@ -1386,15 +1470,15 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
     : 50;
 
   const activeSunriseTimeStr = activeDaySunrise
-    ? new Date(activeDaySunrise).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
+    ? formatTime(activeDaySunrise)
     : '--:--';
   const activeSunsetTimeStr = activeDaySunset
-    ? new Date(activeDaySunset).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
+    ? formatTime(activeDaySunset)
     : '--:--';
 
   let activeDaylightDurationStr = '--h --m';
   if (activeDaySunrise && activeDaySunset) {
-    const diffMs = new Date(activeDaySunset).getTime() - new Date(activeDaySunrise).getTime();
+    const diffMs = forecastWallTime(activeDaySunset) - forecastWallTime(activeDaySunrise);
     if (diffMs > 0) {
       const totalMinutes = Math.floor(diffMs / (60 * 1000));
       const dh = Math.floor(totalMinutes / 60);
@@ -1405,6 +1489,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
 
   return (
     <div
+      ref={chartRootRef}
       className={`fixed inset-0 z-[100] bg-zinc-950/90 backdrop-blur-2xl flex flex-col text-zinc-100 selection:bg-blue-500/30 overflow-hidden select-none ${
         isRotated ? 'origin-top-left' : ''
       }`}
@@ -1418,17 +1503,32 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
           : undefined
       }
     >
-      {/* Floating Close Button (Landscape Locked) - aligned with top timeline bar */}
-      <div className="absolute top-1.5 right-2 z-[60] flex items-center pointer-events-auto">
-        <button
-          onClick={onClose}
-          className="flex items-center justify-center w-[26px] h-[26px] rounded-lg shadow-lg bg-zinc-950/80 hover:bg-zinc-800/90 backdrop-blur-xl border border-white/20 text-zinc-300 hover:text-white active:scale-95 transition-all cursor-pointer"
-          title="Zamknij (Esc)"
-        >
-          <X size={14} />
-        </button>
+      <div className="flex h-8 shrink-0 items-center px-1 text-[10px]">
+        <div className="flex w-full min-w-0 items-center gap-1.5">
+          <span ref={visibleDateRef} className="min-w-0 flex-1 truncate font-medium text-amber-100 first-letter:uppercase" />
+          <button
+            type="button"
+            onClick={() => {
+              closeHud();
+              const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+              scrollToHour(currentHourArrayIdx, reducedMotion ? 'auto' : 'smooth');
+            }}
+            className="h-7 shrink-0 cursor-pointer whitespace-nowrap rounded-lg border border-white/20 bg-zinc-950/80 px-2 font-semibold text-cyan-100 hover:bg-zinc-800/90 focus-visible:outline-2 focus-visible:outline-cyan-300"
+          >
+            Wróć do teraz
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/20 bg-zinc-950/80 text-zinc-300 hover:bg-zinc-800/90 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300"
+            title="Zamknij (Esc)"
+          >
+            <X size={14} />
+          </button>
+        </div>
       </div>
 
+      <div className="relative z-[60]">
       {/* Rich Glassmorphic HUD anchored to screen edge (never covers finger) */}
       {activeHourIdx !== null && (() => {
         const activeHour = hours[activeHourIdx];
@@ -1465,8 +1565,8 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                       {info.label}
                     </span>
                     <span className="text-[9px] text-zinc-300 tabular-nums leading-tight mt-0.5">
-                      <strong data-hud="temp" className="text-white font-bold">{activeHour.temp}°</strong>
-                      <span data-hud="apparent" className="text-zinc-400 ml-1">odcz. {activeHour.apparentTemp}°</span>
+                      <strong data-hud="temp" className="text-white font-bold">{formatTemp(activeHour.hasTemp ? activeHour.temp : null)}</strong>
+                      <span data-hud="apparent" className="text-zinc-400 ml-1">odcz. {formatTemp(activeHour.hasApparentTemp ? activeHour.apparentTemp : null)}</span>
                     </span>
                   </div>
                 </div>
@@ -1552,6 +1652,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                   <div
                     data-hud="day-marker"
                     className="absolute top-0 bottom-0 w-1.5 bg-white rounded-full shadow-[0_0_4px_#ffffff] transition-all duration-75"
+                    hidden={!activeHour.hasTemp}
                     style={{ left: `calc(${activeHourTempPos}% - 3px)` }}
                   />
                 </div>
@@ -1622,7 +1723,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                   </span>
                 </div>
                 <span data-hud="cloud-cover" className="text-[9.5px] font-black text-white tabular-nums my-0.5 truncate">
-                  {activeHour.isDay ? `${activeHour.sunPercent}% słońce` : `${activeHour.cloudCover}%`}
+                  {activeHour.cloudCover}%
                 </span>
                 <span data-hud="cloud-label" className="text-[6.5px] text-slate-300/90 font-medium truncate leading-none">
                   {cloudInfo.label}
@@ -1636,7 +1737,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                   <span className="text-[7px] font-bold uppercase tracking-wider text-zinc-400 truncate">Opady</span>
                 </div>
                 <span data-hud="precip-amt" className="text-[9.5px] font-black text-cyan-300 tabular-nums my-0.5 truncate">
-                  {activeHour.precipAmount > 0 ? `${activeHour.precipAmount.toFixed(1)} mm` : '0.0 mm'}
+                  {activeHour.hasPrecipAmount ? `${activeHour.precipAmount.toFixed(1)} mm` : '— mm'}
                 </span>
                 <span data-hud="precip-prob" className="text-[6.5px] text-cyan-300/90 font-medium truncate leading-none tabular-nums">
                   {activeHour.precipProb === null ? 'Brak danych o szansie' : `${formatPrecipitationProbability(activeHour.precipProb)} szans`}
@@ -1683,6 +1784,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
           </div>
         );
       })()}
+      </div>
 
       {/* Main Scrollable Track (Both charts fit with maximum panoramic width) */}
       <div
@@ -1784,7 +1886,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
               {hours.map((h, i) => {
                 const isSelected = activeHourIdx === i;
                 const isStep = isStepColumn(h, i);
-                const showLabel = isStep || h.isCurrent || isSelected;
+                const showLabel = h.isCurrent || isSelected || (isStep && hasLabelRoom(i));
 
                 return (
                   <div
@@ -2206,17 +2308,19 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                 {/* Temperature Nodes & Degree Values with Tmin/Tmax Extremes & Pulsing 'Teraz' */}
                 {tempPoints.map((p, idx) => {
                   const h = hours[idx];
+                  if (!h.hasTemp) return hasLabelRoom(idx) ? <text key={idx} x={p.x} y={tempMaxY} textAnchor="middle" fill="#a1a1aa" fontSize="9">—</text> : null;
                   const appP = apparentPoints[idx];
                   const isSelected = activeHourIdx === idx;
                   const isCurrent = h.isCurrent;
                   const isDayMax = dayMaxIndices.has(idx);
                   const isDayMin = dayMinIndices.has(idx);
+                  const showExtremeBadge = hasLabelRoom(idx) && !(priorityLabelsAreAdjacent && (isCurrent || isSelected));
                   const tColor = getSmoothTempColor(h.temp);
 
                   // Difference between actual air temp and feels-like temp (highlight only when 3° or more)
                   const diff = h.apparentTemp - h.temp;
                   const absDiff = Math.abs(diff);
-                  const isSignificantDiff = absDiff >= 3;
+                  const isSignificantDiff = h.hasApparentTemp && absDiff >= 3;
                   const isWarmer = diff > 0;
                   const diffShade = isWarmer ? getWarmerShadowShade(diff) : getColderShadowShade(absDiff);
 
@@ -2254,30 +2358,17 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                         />
                       )}
 
-                      {/* Visual difference indicator: Marker and Full Apparent Temp value on apparent temp curve */}
+                      {/* Visual difference indicator: Marker on the apparent temperature curve */}
                       {isSignificantDiff && appP && (
-                        <>
-                          <circle
-                            cx={p.x}
-                            cy={appP.y}
-                            r="2.8"
-                            fill={diffShade.color}
-                            stroke="#ffffff"
-                            strokeWidth="0.8"
-                            className="pointer-events-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]"
-                          />
-                          <text
-                            x={p.x}
-                            y={isWarmer ? appP.y - 5.5 : appP.y + 9.5}
-                            fill={isWarmer ? '#fca5a5' : '#93c5fd'}
-                            fontSize="7.5"
-                            fontWeight="900"
-                            textAnchor="middle"
-                            className="font-mono font-black select-none pointer-events-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]"
-                          >
-                            {h.apparentTemp}°
-                          </text>
-                        </>
+                        <circle
+                          cx={p.x}
+                          cy={appP.y}
+                          r="2.8"
+                          fill={diffShade.color}
+                          stroke="#ffffff"
+                          strokeWidth="0.8"
+                          className="pointer-events-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]"
+                        />
                       )}
 
                       {/* Visual difference indicator: Outer glowing halo on temp node when diff >= 3° */}
@@ -2367,7 +2458,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                       )}
 
                       {/* Degree Labels with Badges for Extremes and Current */}
-                      {isDayMax ? (
+                      {isDayMax && showExtremeBadge ? (
                         <g className="select-none pointer-events-none">
                           <rect
                             x={p.x - 14}
@@ -2402,7 +2493,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                             ▲ {h.temp}°
                           </text>
                         </g>
-                      ) : isDayMin ? (
+                      ) : isDayMin && showExtremeBadge ? (
                         <g className="select-none pointer-events-none">
                           <rect
                             x={p.x - 14}
@@ -2437,7 +2528,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                             ▼ {h.temp}°
                           </text>
                         </g>
-                      ) : isCurrent ? (
+                      ) : isCurrent && isSelected ? (
                         <g className="select-none pointer-events-none">
                           <rect
                             x={p.x - 14}
@@ -2472,20 +2563,51 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                             {h.temp}°
                           </text>
                         </g>
-                      ) : (
+                      ) : hasLabelRoom(idx) && (isSelected || isCurrent || isStepColumn(h, idx)) ? (
                         <text
                           x={p.x}
                           y={textY}
-                          fill={isSelected ? '#22d3ee' : '#ffffff'}
-                          fontSize={isSelected ? '9' : '8'}
+                          fill={isSelected || isCurrent ? '#22d3ee' : '#ffffff'}
+                          fontSize={isSelected || isCurrent ? '9' : '8'}
                           fontWeight="bold"
                           textAnchor="middle"
                           className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] select-none font-mono font-bold"
                         >
                           {h.temp}°
                         </text>
-                      )}
+                      ) : null}
                     </g>
+                  );
+                })}
+
+                {apparentPoints.map((point, index) => {
+                  const hour = hours[index];
+                  const isSelected = activeHourIdx === index;
+                  if (!hour.hasApparentTemp || !hasLabelRoom(index) || (!isSelected && !hour.isCurrent && !isStepColumn(hour, index))) return null;
+
+                  const actualY = hour.hasTemp ? tempPoints[index].y : point.y;
+                  const value = formatTemp(hour.apparentTemp);
+                  let labelY = Math.max(point.y + 10, actualY + 22);
+                  if (index === 0) {
+                    // The temperature scale shares the first column with the midnight label.
+                    labelY = isotherms.reduceRight((y, line) => (
+                      y > line.y - 5 && y < line.y + 15 ? line.y + 15 : y
+                    ), labelY);
+                  }
+                  return (
+                    <text
+                      key={index}
+                      aria-label={`Odczuwalna ${value}`}
+                      x={point.x}
+                      y={labelY}
+                      fill={isSelected || hour.isCurrent ? '#bae6fd' : '#bfdbfe'}
+                      fontSize="8"
+                      fontWeight="bold"
+                      textAnchor="middle"
+                      className="font-mono tabular-nums pointer-events-none select-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+                    >
+                      {value}
+                    </text>
                   );
                 })}
 
@@ -2514,9 +2636,9 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                 {hours.map((h, idx) => {
                   const hasAmount = h.precipAmount > 0;
                   const hasProb = h.precipProb !== null && h.precipProb >= 15;
-                  if (!hasAmount && !hasProb) return null;
-
                   const p = tempPoints[idx];
+                  if (!h.hasPrecipAmount) return <text key={idx} x={p.x} y={panelHeight - 8} textAnchor="middle" fill="#a1a1aa" fontSize="9">—</text>;
+                  if (!hasAmount && !hasProb) return null;
                   const capsuleW = 14;
                   const capsuleX = p.x - capsuleW / 2;
                   const yBase = panelHeight - 5;
@@ -2842,9 +2964,9 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
 
                 {/* Weather Condition 3D Icons & Cloud Cover Percentage along top of Chart 2 */}
                 {hours.map((h, i) => {
-                  if (!isStepColumn(h, i)) return null;
-                  const p = windPoints[i];
                   const isSelected = activeHourIdx === i;
+                  if (!hasLabelRoom(i) || (!isSelected && !h.isCurrent && !isStepColumn(h, i))) return null;
+                  const p = windPoints[i];
                   const iconFile = getWeatherIconFile(h.weathercode, h.isDay);
                   const iconSrc = `${basePath}/icons/weather-3d/${iconFile}`;
 
@@ -2882,9 +3004,9 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                       <text
                         x={p.x}
                         y={27}
-                        fill={isSelected ? '#22d3ee' : h.cloudCover >= 50 ? '#cbd5e1' : 'rgba(203, 213, 225, 0.70)'}
+                        fill={isSelected || h.isCurrent ? '#22d3ee' : '#cbd5e1'}
                         fontSize="6.5"
-                        fontWeight={isSelected || h.cloudCover >= 70 ? 'bold' : 'medium'}
+                        fontWeight="bold"
                         textAnchor="middle"
                         className="font-mono tabular-nums select-none pointer-events-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
                       >
@@ -3001,7 +3123,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                   if (!hasGust && !isSelected) return null;
 
                   const gustY = getWindY(h.windGusts);
-                  const showGustNum = true;
+                  const showGustNum = hasLabelRoom(idx) && (isSelected || h.isCurrent || idx === strongestGustIndex || isStepColumn(h, idx));
                   const halfWidth = 4.5;
                   const gustColor = getSmoothWindColor(h.windGusts);
 
@@ -3067,7 +3189,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                   className="drop-shadow-[0_0_6px_rgba(52,211,153,0.5)]"
                 />
 
-                {/* Wind Speed Points & ALL Numbers (Every single hour has its value) */}
+                {/* Wind Speed Points & Values */}
                 {windPoints.map((p, idx) => {
                   const h = hours[idx];
                   const isSelected = activeHourIdx === idx;
@@ -3095,8 +3217,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                         stroke="#09090b"
                         strokeWidth="1"
                       />
-                      {/* Full display: show speed for every single hour */}
-                      <text
+                      {hasLabelRoom(idx) && (isSelected || isCurrent || idx === strongestWindIndex || isStepColumn(h, idx)) && <text
                         x={p.x}
                         y={p.y + 9}
                         fill={isSelected ? '#22d3ee' : '#6ee7b7'}
@@ -3106,7 +3227,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false }:
                         className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] select-none font-mono font-bold"
                       >
                         {h.windSpeed}
-                      </text>
+                      </text>}
                     </g>
                   );
                 })}

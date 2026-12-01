@@ -80,9 +80,10 @@ export function CityScrubberHUD({
 
             // Weather details for the city
             const weather = weatherMap?.get(city.id);
-            const currentIdx = weather ? getCurrentHourIndex(weather.hourly.time, weather.timezone) : 0;
-            const temp = weather ? Math.round(weather.hourly.temperature_2m[currentIdx]) : null;
-            const code = weather ? weather.hourly.weathercode[currentIdx] : 0;
+            const currentIdx = weather ? getCurrentHourIndex(weather.hourly.time, weather.timezone) : -1;
+            const currentTemp = weather?.hourly.temperature_2m[currentIdx];
+            const temp = currentTemp == null ? null : Math.round(currentTemp);
+            const code = weather?.hourly.weathercode[currentIdx];
             const isDay = weather ? weather.hourly.is_day[currentIdx] === 1 : true;
 
             return (
@@ -102,7 +103,7 @@ export function CityScrubberHUD({
                       isCenter ? 'text-blue-400 fill-blue-400/40' : 'text-zinc-500'
                     }`}
                   />
-                ) : weather ? (
+                ) : code !== undefined ? (
                   <WeatherIcon code={code} isDay={isDay} size={18} glow={false} />
                 ) : null}
 

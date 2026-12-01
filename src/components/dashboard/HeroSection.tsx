@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { City, HourlyData, DailyData, AirQualityData } from '@/lib/types';
-import { formatTemp, formatAirQualityValue, formatPrecipitationProbability, getWeatherStoryline, getWindDirectionDetails, getAqiStatus, getWindColorTheme, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
+import { formatTemp, formatAirQualityValue, formatPrecipitationProbability, getWeatherStoryline, getWindDirectionDetails, getAqiStatus, getWindColorTheme, getLocationSourceLabel, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
 import { getWeatherInfo } from '@/lib/weather-codes';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import {
@@ -33,12 +33,43 @@ interface HeroSectionProps {
   dailyIdx: number;
   lastUpdated?: number;
   isFromCache?: boolean;
-  isOfflineFallback?: boolean;
+  isFallback?: boolean;
   onRefresh?: () => void;
   isRefreshing?: boolean;
   airQuality?: AirQualityData;
   commuteHours?: CommuteHours;
   onOpenCommuteHours?: () => void;
+}
+
+function WeatherSummaryTile({
+  label, children, expanded, onToggle, activeBorder,
+}: {
+  label: string;
+  children: React.ReactNode;
+  expanded: boolean;
+  onToggle: () => void;
+  activeBorder: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      onClick={onToggle}
+      className={`grid min-h-[60px] min-w-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_1fr] content-start items-center gap-y-1 rounded-2xl border bg-white/[0.04] px-2.5 py-2 text-left transition-colors max-[380px]:px-2 ${
+        expanded ? activeBorder : 'border-white/10 hover:border-white/20'
+      }`}
+    >
+      <span className="text-[11px] font-bold leading-4 text-zinc-200">{label}</span>
+      <ChevronDown
+        size={12}
+        aria-hidden="true"
+        className={`text-zinc-400 ${expanded ? 'rotate-180' : ''}`}
+      />
+      <span className="col-span-2 flex min-h-5 min-w-0 items-center gap-1.5 text-sm font-bold leading-4">
+        {children}
+      </span>
+    </button>
+  );
 }
 
 function HeroSectionComponent({
@@ -49,7 +80,7 @@ function HeroSectionComponent({
   dailyIdx,
   lastUpdated,
   isFromCache = false,
-  isOfflineFallback = false,
+  isFallback = false,
   onRefresh,
   isRefreshing,
   airQuality,
@@ -72,23 +103,24 @@ function HeroSectionComponent({
       return () => clearTimeout(timer);
     }
   }, [expandedCard]);
-  const currentTemp = hourlyData.temperature_2m[currentIdx] || 0;
+  const currentTemp = hourlyData.temperature_2m[currentIdx] ?? null;
   const feelsLike = hourlyData.apparent_temperature[currentIdx] || 0;
   const weatherCode = hourlyData.weathercode[currentIdx] || 0;
   const isDay = hourlyData.is_day[currentIdx] === 1;
   const weatherInfo = getWeatherInfo(weatherCode, isDay);
 
-  const minTemp = dailyData.temperature_2m_min[dailyIdx] || 0;
-  const maxTemp = dailyData.temperature_2m_max[dailyIdx] || 0;
+  const minTemp = dailyData.temperature_2m_min[dailyIdx] ?? null;
+  const maxTemp = dailyData.temperature_2m_max[dailyIdx] ?? null;
 
   const storyline = getWeatherStoryline(hourlyData, currentIdx);
-  const LocationIcon = city.isGps ? Navigation2 : MapPin;
+  const LocationIcon = city.locationSource === 'gps' ? Navigation2 : MapPin;
 
   // Deduplicate subtitle if identical to city name
   const displaySubtitle = (() => {
-    if (!city.subtitle) return city.isGps ? 'Bieżąca lokalizacja' : '';
+    if (city.isGps) return getLocationSourceLabel(city.locationSource);
+    if (!city.subtitle) return '';
     if (city.subtitle.trim().toLowerCase() === city.name.trim().toLowerCase()) {
-      return city.isGps ? (city.admin1 ? `${city.admin1}, PL` : 'Bieżąca lokalizacja') : (city.admin1 || '');
+      return city.admin1 || '';
     }
     return city.subtitle;
   })();
@@ -113,7 +145,8 @@ function HeroSectionComponent({
 // Wind metrics & 12h forecast
   const windSpeed = hourlyData.windspeed_10m[currentIdx] || 0;
   const windDir = hourlyData.winddirection_10m[currentIdx] || 0;
-  const windGusts = Math.round(hourlyData.windgusts_10m?.[currentIdx] || windSpeed * 1.35);
+  const forecastGust = hourlyData.windgusts_10m?.[currentIdx];
+  const windGusts = Math.round(forecastGust ?? windSpeed * 1.35);
   const windDirDetails = getWindDirectionDetails(windDir);
   const windTheme = getWindColorTheme(windSpeed, windGusts);
   const windArrowRotation = (windDir + 180) % 360;
@@ -179,8 +212,6 @@ function HeroSectionComponent({
   // Air Quality metrics & 12h forecast
   const aqiValue = airQuality?.european_aqi ?? null;
   const aqiStatus = getAqiStatus(aqiValue);
-  const pm10 = formatAirQualityValue(airQuality?.pm10);
-  const pm25 = formatAirQualityValue(airQuality?.pm2_5);
 
   const aqiForecast = airQuality?.hourly;
   const currentHour = hourlyData.time[currentIdx];
@@ -206,11 +237,16 @@ function HeroSectionComponent({
     return d.getFullYear() !== now.getFullYear() || d.getMonth() !== now.getMonth() || d.getDate() !== now.getDate();
   })();
   const formattedUpdatedAt = lastUpdated
-    ? isOlderDay
+    ? isOlderDay || isFallback
       ? new Date(lastUpdated).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
       : new Date(lastUpdated).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
-    : 'Teraz';
-  const isStaleCache = !isOfflineFallback && isFromCache && Boolean(lastUpdated && Date.now() - lastUpdated > 15 * 60 * 1000);
+    : '';
+  const isStaleCache = isFromCache && (!lastUpdated || Date.now() - lastUpdated > 15 * 60 * 1000);
+  const isOffline = isFallback && typeof navigator !== 'undefined' && !navigator.onLine;
+  const isSaved = isFallback || isStaleCache;
+  const refreshLabel = isSaved
+    ? [isOffline ? 'Offline' : 'Zapis', formattedUpdatedAt].filter(Boolean).join(' · ')
+    : formattedUpdatedAt || 'Odśwież';
 
   return (
     <div className="relative overflow-hidden bg-gradient-to-b from-zinc-900/85 via-zinc-950/75 to-zinc-950/85 backdrop-blur-2xl border border-white/15 shadow-[0_16px_48px_rgba(0,0,0,0.6)] flex flex-col p-3.5 sm:p-5 gap-2 rounded-3xl transition-all duration-300 ease-out glass-isolate">
@@ -236,26 +272,20 @@ function HeroSectionComponent({
           </div>
         </div>
 
-        {/* Right side: GPS & Freshness / Refresh button */}
+        {/* Freshness / Refresh button */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {city.isGps && (
-            <span className="text-[9px] uppercase font-extrabold tracking-widest px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-400/30 text-blue-400 shrink-0 shadow-[0_0_8px_rgba(59,130,246,0.2)]">
-              GPS
-            </span>
-          )}
           {onRefresh && (
             <button
               onClick={onRefresh}
+              disabled={isRefreshing}
               className={`flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-full border active:scale-95 transition-all cursor-pointer ${
-                isOfflineFallback
-                  ? 'bg-amber-500/15 border-amber-400/35 text-amber-200 hover:bg-amber-500/25'
-                  : isStaleCache
+                isSaved
                   ? 'bg-amber-500/10 border-amber-400/25 text-amber-200/90 hover:bg-amber-500/20'
                   : 'bg-white/[0.04] border-white/10 text-zinc-200 hover:text-white hover:bg-white/10'
               }`}
               title={
-                isOfflineFallback
-                  ? 'Tryb offline — wyświetlane są ostatnie zapisane dane. Dotknij, aby odświeżyć.'
+                isFallback
+                  ? 'Odświeżenie nie powiodło się. Wyświetlane są zapisane dane.'
                   : isStaleCache
                   ? 'Dane z pamięci podręcznej. Dotknij, aby odświeżyć.'
                   : 'Aktualna prognoza. Dotknij, aby odświeżyć.'
@@ -263,19 +293,19 @@ function HeroSectionComponent({
             >
               {isRefreshing ? (
                 <RefreshCw size={11} className="animate-spin text-blue-400 shrink-0" />
-              ) : isOfflineFallback ? (
+              ) : isOffline ? (
                 <WifiOff size={11} className="text-amber-300 shrink-0" />
               ) : (
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    isStaleCache
+                    isSaved
                       ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.8)]'
                       : 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]'
                   }`}
                 />
               )}
               <span className="tabular-nums font-mono leading-none">
-                {isOfflineFallback ? `Offline • ${formattedUpdatedAt}` : isStaleCache ? `Zapis • ${formattedUpdatedAt}` : formattedUpdatedAt}
+                {refreshLabel}
               </span>
             </button>
           )}
@@ -288,9 +318,9 @@ function HeroSectionComponent({
         <div className="flex flex-col justify-center">
           <div className="flex items-baseline">
             <span className="text-6xl sm:text-7xl font-extralight text-white tabular-nums tracking-tighter leading-none drop-shadow-md">
-              {Math.round(currentTemp)}
+              {currentTemp === null ? '—' : Math.round(currentTemp)}
             </span>
-            <span className="text-3xl sm:text-4xl font-light text-cyan-400 ml-1">°</span>
+            {currentTemp !== null && <span className="text-3xl sm:text-4xl font-light text-cyan-400 ml-1">°</span>}
           </div>
 
           <div className="flex flex-col gap-1 mt-1.5">
@@ -302,8 +332,11 @@ function HeroSectionComponent({
 
             {/* Daily Min / Max Thermal Capsule */}
             {(() => {
-              const tempSpan = Math.max(1, maxTemp - minTemp);
-              const currentPos = Math.max(0, Math.min(100, ((currentTemp - minTemp) / tempSpan) * 100));
+              if (minTemp === null && maxTemp === null) return null;
+              const hasRange = minTemp !== null && maxTemp !== null;
+              const currentPos = currentTemp !== null && hasRange
+                ? Math.max(0, Math.min(100, ((currentTemp - minTemp) / Math.max(1, maxTemp - minTemp)) * 100))
+                : null;
               return (
                 <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/10 shadow-[0_4px_16px_rgba(0,0,0,0.35)] backdrop-blur-md w-fit">
                   {/* Max Temp */}
@@ -311,16 +344,16 @@ function HeroSectionComponent({
                     <div className="w-3.5 h-3.5 rounded-full bg-amber-500/20 border border-amber-400/30 flex items-center justify-center text-amber-400 shrink-0">
                       <ArrowUp size={9} />
                     </div>
-                    <span>{Math.round(maxTemp)}°</span>
+                    <span>{formatTemp(maxTemp)}</span>
                   </div>
 
                   {/* Micro Thermal Gradient Spectrum Track */}
                   <div className="w-9 h-1 bg-white/10 rounded-full relative overflow-hidden flex items-center">
-                    <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-emerald-400 to-amber-400 opacity-80" />
-                    <div
+                    {hasRange && <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-emerald-400 to-amber-400 opacity-80" />}
+                    {currentPos !== null && <div
                       className="absolute top-0 bottom-0 w-1.5 bg-white rounded-full shadow-[0_0_4px_rgba(255,255,255,1)]"
                       style={{ left: `calc(${currentPos}% - 3px)` }}
-                    />
+                    />}
                   </div>
 
                   {/* Min Temp */}
@@ -328,7 +361,7 @@ function HeroSectionComponent({
                     <div className="w-3.5 h-3.5 rounded-full bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center text-cyan-400 shrink-0">
                       <ArrowDown size={9} />
                     </div>
-                    <span>{Math.round(minTemp)}°</span>
+                    <span>{formatTemp(minTemp)}</span>
                   </div>
                 </div>
               );
@@ -360,85 +393,40 @@ function HeroSectionComponent({
         </div>
       </div>
 
-      {/* 3. Symmetrical Modules: Wind & Air Quality */}
       <div className="grid grid-cols-2 gap-2">
-        {/* Module 1: Wiatr */}
-        <div
-          onClick={() => setExpandedCard(prev => prev === 'wind' ? null : 'wind')}
-          className={`bg-white/[0.04] border flex items-center shadow-sm transition-all cursor-pointer active:scale-[0.98] px-2 py-1.5 gap-1.5 rounded-2xl ${
-            expandedCard === 'wind'
-              ? `${windTheme.borderGlow} ring-1 ring-white/20 bg-white/[0.08]`
-              : 'border-white/10 hover:border-white/20'
-          }`}
+        <WeatherSummaryTile
+          label="Wiatr"
+          expanded={expandedCard === 'wind'}
+          onToggle={() => setExpandedCard(prev => prev === 'wind' ? null : 'wind')}
+          activeBorder={windTheme.borderGlow}
         >
-          <div className={`size-9 rounded-full ${windTheme.bgGlow} border ${windTheme.borderGlow} ${windTheme.shadowGlow} flex items-center justify-center shrink-0 relative transition-all duration-300`}>
-            <Navigation2
-              size={20}
-              style={{ transform: `rotate(${windArrowRotation}deg)` }}
-              className={`fill-current ${windTheme.textColor} transition-transform duration-500`}
-            />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-normal sm:tracking-wide text-zinc-200 whitespace-nowrap truncate">
-                Wiatr &bull; {windDirDetails.code}
-              </span>
-              <ChevronDown
-                size={12}
-                className={`shrink-0 text-zinc-500 transition-transform duration-200 ${expandedCard === 'wind' ? `rotate-180 ${windTheme.textColor}` : ''}`}
-              />
-            </div>
-            <div className="text-lg font-extrabold text-white leading-tight mt-0.5">
-              {Math.round(windSpeed)} <span className="text-[11px] font-normal text-zinc-200">km/h</span>
-            </div>
-            <div className={`text-[10px] font-bold truncate mt-0.5 ${windGusts > windSpeed ? windTheme.textColor : 'text-zinc-300'}`}>
-              {windGusts > windSpeed ? `Porywy: ${windGusts} km/h` : 'Wiatr stabilny'}
-            </div>
-          </div>
-        </div>
-
-        {/* Module 2: Jakość Powietrza */}
-        <div
-          onClick={() => setExpandedCard(prev => prev === 'aqi' ? null : 'aqi')}
-          className={`bg-white/[0.04] border flex items-center shadow-sm transition-all cursor-pointer active:scale-[0.98] px-2 py-1.5 gap-1.5 rounded-2xl ${
-            expandedCard === 'aqi'
-              ? 'border-emerald-400/60 ring-1 ring-emerald-400/40 bg-white/[0.08]'
-              : 'border-white/10 hover:border-emerald-400/30'
-          }`}
+          <Navigation2
+            size={19}
+            strokeWidth={1.6}
+            aria-hidden="true"
+            className={`shrink-0 fill-current ${windTheme.textColor}`}
+            style={{ transform: `rotate(${windArrowRotation}deg)` }}
+          />
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-1">
+            <span className="whitespace-nowrap">
+              {Math.round(windSpeed)} <span className="text-[11px] font-medium">km/h</span>
+            </span>
+            <span className={`whitespace-nowrap text-[11px] font-medium ${windTheme.textColor}`}>{windDirDetails.code}</span>
+          </span>
+        </WeatherSummaryTile>
+        <WeatherSummaryTile
+          label="Powietrze"
+          expanded={expandedCard === 'aqi'}
+          onToggle={() => setExpandedCard(prev => prev === 'aqi' ? null : 'aqi')}
+          activeBorder="border-emerald-400/60"
         >
-          <div
-            className="size-9 border-2 rounded-full bg-white/[0.04] flex flex-col items-center justify-center shrink-0 transition-all duration-300"
-            style={{
-              borderColor: aqiStatus.color,
-              boxShadow: `0 0 10px ${aqiStatus.color}35`,
-            }}
-          >
-            <span className="text-sm font-black text-white leading-none">
-              {formatAirQualityValue(aqiValue)}
-            </span>
-            <span className="text-[9px] font-bold text-zinc-200 uppercase mt-0.5">
-              AQI
-            </span>
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-200 whitespace-nowrap">Powietrze</span>
-              <ChevronDown
-                size={12}
-                className={`shrink-0 text-zinc-500 transition-transform duration-200 ${expandedCard === 'aqi' ? 'rotate-180 text-emerald-400' : ''}`}
-              />
-            </div>
-            <div
-              className="text-xs font-bold leading-tight mt-0.5"
-              style={{ color: aqiStatus.color }}
-            >
-              {aqiStatus.label}
-            </div>
-            <div className="text-[10px] text-zinc-300 truncate mt-0.5">
-              PM2.5: <strong className="text-zinc-200 font-semibold">{pm25}</strong> &bull; PM10: <strong className="text-zinc-200 font-semibold">{pm10}</strong>
-            </div>
-          </div>
-        </div>
+          <span
+            aria-hidden="true"
+            className={`mx-0.5 size-[7px] shrink-0 rounded-full ${aqiValue === null ? 'border border-current' : 'bg-current'}`}
+            style={{ color: aqiStatus.color }}
+          />
+          <span>{aqiStatus.label}</span>
+        </WeatherSummaryTile>
       </div>
 
       {/* Expanded Speech Bubble for Wind and AQI */}
@@ -771,24 +759,24 @@ function HeroSectionComponent({
                     </div>
 
                     <span className="text-[11px] font-extrabold text-white tabular-nums leading-none">
-                      {h.temp}°
+                      {formatTemp(h.temp)}
                     </span>
                     <span className="text-[8px] text-zinc-400 leading-tight mb-1">
-                      odcz. {h.feelsLike}°
+                      odcz. {formatTemp(h.feelsLike)}
                     </span>
 
                     {/* Precipitation Visual Badge */}
                     <div
                       className={`w-full py-0.5 px-1 rounded flex items-center justify-center gap-0.5 text-[8px] font-mono font-bold leading-none ${
-                        h.precipitation > 0
+                        (h.precipitation ?? 0) > 0
                           ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/30'
                           : 'bg-white/[0.02] text-zinc-400 border border-white/5'
                       }`}
-                      title={`Opady: ${h.precipitation} mm, szansa: ${formatPrecipitationProbability(h.precipProb)}`}
+                      title={`Opady: ${h.precipitation ?? "—"} mm, szansa: ${formatPrecipitationProbability(h.precipProb)}`}
                     >
-                      <Droplets size={7} className={h.precipitation > 0 ? 'text-cyan-300 shrink-0' : 'text-zinc-500 shrink-0'} />
+                      <Droplets size={7} className={(h.precipitation ?? 0) > 0 ? 'text-cyan-300 shrink-0' : 'text-zinc-500 shrink-0'} />
                       <span>
-                        {h.precipitation > 0 ? `${h.precipitation}mm` : '0 mm'}
+                        {h.precipitation === null ? '— mm' : (h.precipitation ?? 0) > 0 ? `${h.precipitation}mm` : '0 mm'}
                       </span>
                     </div>
 
@@ -849,24 +837,24 @@ function HeroSectionComponent({
                           </div>
 
                           <span className="text-[11px] font-extrabold text-white tabular-nums leading-none">
-                            {h.temp}°
+                            {formatTemp(h.temp)}
                           </span>
                           <span className="text-[8px] text-zinc-400 leading-tight mb-1">
-                            odcz. {h.feelsLike}°
+                            odcz. {formatTemp(h.feelsLike)}
                           </span>
 
                           {/* Precipitation Visual Badge */}
                           <div
                             className={`w-full py-0.5 px-1 rounded flex items-center justify-center gap-0.5 text-[8px] font-mono font-bold leading-none ${
-                              h.precipitation > 0
+                              (h.precipitation ?? 0) > 0
                                 ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/30'
                                 : 'bg-white/[0.02] text-zinc-400 border border-white/5'
                             }`}
-                            title={`Opady: ${h.precipitation} mm, szansa: ${formatPrecipitationProbability(h.precipProb)}`}
+                            title={`Opady: ${h.precipitation ?? "—"} mm, szansa: ${formatPrecipitationProbability(h.precipProb)}`}
                           >
-                            <Droplets size={7} className={h.precipitation > 0 ? 'text-cyan-300 shrink-0' : 'text-zinc-500 shrink-0'} />
+                            <Droplets size={7} className={(h.precipitation ?? 0) > 0 ? 'text-cyan-300 shrink-0' : 'text-zinc-500 shrink-0'} />
                             <span>
-                              {h.precipitation > 0 ? `${h.precipitation}mm` : '0 mm'}
+                              {h.precipitation === null ? '— mm' : (h.precipitation ?? 0) > 0 ? `${h.precipitation}mm` : '0 mm'}
                             </span>
                           </div>
 

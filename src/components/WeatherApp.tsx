@@ -6,13 +6,13 @@ import { DEFAULT_COMMUTE_HOURS, normalizeCommuteHours, type CommuteHours } from 
 import { getCurrentHourIndex, gpsDistance } from '@/lib/utils';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useGeolocation } from '@/hooks/useGeolocation';
-import { useWeatherData } from '@/hooks/useWeatherData';
+import { getSavedForecastCount, useWeatherData } from '@/hooks/useWeatherData';
 import { useToast } from '@/hooks/useToast';
 
 import DynamicBackground from '@/components/DynamicBackground';
 import { BottomToolbar } from '@/components/BottomToolbar';
 import { Toast } from '@/components/ui/Toast';
-import { UpdatePrompt } from '@/components/ui/UpdatePrompt';
+import { UpdatePrompt, usePwaUpdate } from '@/components/ui/UpdatePrompt';
 import { CitySlide } from '@/components/dashboard/CitySlide';
 import { CommuteHoursDialog } from '@/components/settings/CommuteHoursDialog';
 
@@ -39,38 +39,6 @@ const SolarHorizonModal = dynamic(
 );
 
 const RadarModal = dynamic(() => import('@/components/radar/RadarModal'), { ssr: false });
-
-const GPS_CITY: City = {
-  id: 'gps',
-  name: 'Twoja lokalizacja',
-  latitude: 52.4064,
-  longitude: 16.9252,
-  isGps: true,
-  subtitle: 'Poznań',
-};
-
-function getInitialGpsCity(): City {
-  if (typeof window !== 'undefined') {
-    try {
-      const cached = localStorage.getItem('wpwa_last_known_gps');
-      const cachedCity = localStorage.getItem('wpwa_last_known_gps_city');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (parsed && typeof parsed.latitude === 'number' && typeof parsed.longitude === 'number') {
-          return {
-            id: 'gps',
-            name: 'Twoja lokalizacja',
-            latitude: parsed.latitude,
-            longitude: parsed.longitude,
-            isGps: true,
-            subtitle: cachedCity || 'Lokalizacja GPS',
-          };
-        }
-      }
-    } catch (_) {}
-  }
-  return GPS_CITY;
-}
 
 const INITIAL_CITIES: City[] = [
   {
@@ -99,6 +67,7 @@ const LAST_ACTIVE_CITY_KEY = 'wpwa_last_active_city_id';
 
 export default function WeatherApp() {
   const [savedCities, setSavedCities] = useLocalStorage<City[]>('wpwa_cities', INITIAL_CITIES);
+  const [showSecondWeek, setShowSecondWeek] = useLocalStorage('wpwa_show_second_week', false);
   const [savedCommuteHours, setCommuteHours] = useLocalStorage('wpwa_commute_hours', DEFAULT_COMMUTE_HOURS);
   const commuteHours = useMemo(() => normalizeCommuteHours(savedCommuteHours), [savedCommuteHours]);
   const [commuteHoursOpen, setCommuteHoursOpen] = useState(false);
@@ -108,28 +77,13 @@ export default function WeatherApp() {
     setCommuteHoursOpen(false);
   }, [setCommuteHours]);
 
-  // GPS with instant fallback to Poznań
-  const { coords, cityName, retry: retryGps } = useGeolocation();
-
-  // Live GPS city (initialized from localStorage cached coords to prevent location flap)
-  const [gpsCityLive, setGpsCityLive] = useState<City>(getInitialGpsCity);
-
-  useEffect(() => {
-    if (coords) {
-      setGpsCityLive(prev => ({
-        ...prev,
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        subtitle: cityName || prev.subtitle || 'Lokalizacja GPS',
-      }));
-    }
-  }, [coords, cityName]);
+  const { city: gpsCity, ready: gpsCoordsReady, retry: retryGps } = useGeolocation();
 
   // Unique cities list: ensure no duplicate IDs
-  const cities: City[] = [
-    gpsCityLive,
-    ...(savedCities || []).filter(c => c.id !== gpsCityLive.id),
-  ].filter((city, index, self) => index === self.findIndex(t => t.id === city.id));
+  const cities = useMemo(() => [
+    gpsCity,
+    ...(savedCities || []),
+  ].filter((city, index, self) => index === self.findIndex(other => other.id === city.id)), [gpsCity, savedCities]);
 
   // Restore last active city synchronously from localStorage so UI mounts on the exact city
   const [activeCityIndex, setActiveCityIndex] = useState<number>(() => {
@@ -149,6 +103,7 @@ export default function WeatherApp() {
 
   const [citiesSheetOpen, setCitiesSheetOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const pwaUpdate = usePwaUpdate();
   const [solarModalOpen, setSolarModalOpen] = useState(false);
   const [radarOpen, setRadarOpen] = useState(false);
   const { toasts, showToast, dismissToast } = useToast();
@@ -156,12 +111,14 @@ export default function WeatherApp() {
   const isLandscape = useLandscape();
   const [hideLandscapeChart, setHideLandscapeChart] = useState(false);
   const [manualLandscapeOpen, setManualLandscapeOpen] = useState(false);
+  const [selectedForecastHour, setSelectedForecastHour] = useState<string>();
   const prevIsLandscapeRef = useRef(isLandscape);
 
   // When rotating phone upright to portrait, automatically return to main screen
   useEffect(() => {
     if (prevIsLandscapeRef.current && !isLandscape) {
       setManualLandscapeOpen(false);
+      setSelectedForecastHour(undefined);
     }
     setHideLandscapeChart(false);
     prevIsLandscapeRef.current = isLandscape;
@@ -172,6 +129,7 @@ export default function WeatherApp() {
   // Smooth mounting & dissolving transition for LandscapeChart (eliminates visual snapping during rotation)
   const [isLandscapeMounted, setIsLandscapeMounted] = useState(false);
   const [isLandscapeVisible, setIsLandscapeVisible] = useState(false);
+  const landscapeDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     if (showLandscapeChart) {
@@ -200,16 +158,31 @@ export default function WeatherApp() {
     };
   }, [isLandscapeMounted]);
 
+  useEffect(() => {
+    const dialog = landscapeDialogRef.current;
+    if (!isLandscapeMounted || !dialog) return;
+    const opener = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement) {
+        requestAnimationFrame(() => { if (opener.isConnected) opener.focus({ preventScroll: true }); });
+      }
+    };
+  }, [isLandscapeMounted]);
+
   const isLandscapeRef = useRef(isLandscape);
   isLandscapeRef.current = isLandscape;
 
-  const handleOpenLandscape = useCallback(() => {
+  const handleOpenLandscape = useCallback((hour?: string) => {
+    setSelectedForecastHour(hour);
     setManualLandscapeOpen(true);
     setHideLandscapeChart(false);
   }, []);
 
   const handleCloseLandscape = useCallback(() => {
     setManualLandscapeOpen(false);
+    setSelectedForecastHour(undefined);
     if (isLandscapeRef.current) {
       setHideLandscapeChart(true);
     }
@@ -275,8 +248,18 @@ export default function WeatherApp() {
   const pullStartRef = useRef<{ y: number; active: boolean }>({ y: 0, active: false });
 
   // Weather data
-  const gpsCoordsReady = true; // Always ready with Poznań fallback
-  const { weatherMap, loading: weatherLoading, error: weatherError, refreshAll, fetchForCity } = useWeatherData(cities, gpsCoordsReady);
+  const { weatherMap, statusMap, loading: weatherLoading, refreshAll, fetchForCity } = useWeatherData(cities, gpsCoordsReady);
+  const savedForecastCount = settingsModalOpen ? getSavedForecastCount(cities) : 0;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const updateClock = () => setNow(Date.now());
+    const timer = window.setInterval(updateClock, 60_000);
+    document.addEventListener('visibilitychange', updateClock);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', updateClock);
+    };
+  }, []);
 
   // Active city & weather
   const activeCity = cities[activeCityIndex] || cities[0];
@@ -286,17 +269,28 @@ export default function WeatherApp() {
   let currentIsDay = true;
 
   if (activeWeather && activeWeather.hourly) {
-    const curIdx = getCurrentHourIndex(activeWeather.hourly.time, activeWeather.timezone);
+    const curIdx = getCurrentHourIndex(activeWeather.hourly.time, activeWeather.timezone, new Date(now));
     if (curIdx >= 0) {
       currentWeatherCode = activeWeather.hourly.weathercode[curIdx];
       currentIsDay = activeWeather.hourly.is_day[curIdx] === 1;
     }
   }
 
-  // Stable onRefresh callback for CitySlide memoization
-  const handleRefreshAll = useCallback(() => {
-    refreshAll();
-  }, [refreshAll]);
+  const handleRefreshAll = useCallback(async () => {
+    const outcomes = await refreshAll();
+    const updated = outcomes.filter(outcome => outcome === 'updated').length;
+    if (outcomes.length && updated === outcomes.length) {
+      showToast('Odświeżono pogodę we wszystkich miastach', 'success');
+    } else if (updated > 0) {
+      showToast(`Odświeżono prognozę dla ${updated} z ${outcomes.length} miast`, 'info');
+    } else if (outcomes.some(outcome => outcome === 'failed')) {
+      showToast('Nie udało się odświeżyć pogody', 'error');
+    }
+  }, [refreshAll, showToast]);
+
+  const handleRefreshCity = useCallback((city: City) => {
+    void fetchForCity(city, true);
+  }, [fetchForCity]);
 
   // Swipe & Touch Gesture Engine with interactive horizontal tracking (Direct DOM + 120 FPS RAF)
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -475,8 +469,7 @@ export default function WeatherApp() {
         try { navigator.vibrate(20); } catch (_) {}
       }
       try {
-        await refreshAll();
-        showToast('Pogoda zaktualizowana', 'success');
+        await handleRefreshAll();
       } catch (err) {
         showToast('Nie udało się odświeżyć pogody', 'error');
       } finally {
@@ -648,14 +641,15 @@ export default function WeatherApp() {
   }, [cities, activeCityIndex, setSavedCities, showToast]);
 
   const handleAddCity = useCallback((newCity: City) => {
-    const existingNearby = cities.find(c => {
-      if (c.id === newCity.id || c.name.toLowerCase() === newCity.name.toLowerCase()) return true;
+    const isSameLocation = (c: City) => {
+      if (c.id === newCity.id) return true;
       if (c.latitude != null && c.longitude != null && newCity.latitude != null && newCity.longitude != null) {
         const dist = gpsDistance(c.latitude, c.longitude, newCity.latitude, newCity.longitude);
         return dist < 15;
       }
       return false;
-    });
+    };
+    const existingNearby = cities.find(isSameLocation);
 
     if (existingNearby) {
       showToast(`Ta okolica (${existingNearby.name}) jest już na Twojej liście`, 'info');
@@ -664,6 +658,7 @@ export default function WeatherApp() {
 
     setSavedCities(prev => {
       const list = prev || [];
+      if (list.some(isSameLocation)) return list;
       return [...list, { ...newCity, isGps: false, order: list.length + 1 }];
     });
     fetchForCity(newCity);
@@ -737,10 +732,13 @@ export default function WeatherApp() {
                   key={city.id}
                   city={city}
                   weather={weatherMap.get(city.id)}
-                  weatherLoading={weatherLoading}
-                  weatherError={weatherError}
-                  onRefresh={handleRefreshAll}
+                  weatherLoading={statusMap.get(city.id)?.loading ?? true}
+                  weatherFailed={statusMap.get(city.id)?.failed ?? false}
+                  now={now}
+                  onRefresh={handleRefreshCity}
                   onOpenLandscape={handleOpenLandscape}
+                  showSecondWeek={showSecondWeek === true}
+                  onShowSecondWeekChange={setShowSecondWeek}
                   commuteHours={commuteHours}
                   onOpenCommuteHours={openCommuteHours}
                   isActive={index === activeCityIndex}
@@ -768,6 +766,8 @@ export default function WeatherApp() {
           onClose={() => setCitiesSheetOpen(false)}
           cities={cities}
           weatherMap={weatherMap}
+          statusMap={statusMap}
+          now={now}
           activeCityIndex={activeCityIndex}
           onSelectCity={handleSelectCity}
           onDeleteCity={handleDeleteCity}
@@ -777,26 +777,24 @@ export default function WeatherApp() {
             retryGps();
             showToast('Odświeżam pozycję GPS...', 'info');
           }}
-          showToast={showToast}
         />
 
         {/* PWA Update Banner with automatic detection */}
-        <UpdatePrompt />
+        <UpdatePrompt {...pwaUpdate} />
 
         {/* Dedicated Settings Modal */}
         <SettingsModal
           isOpen={settingsModalOpen}
           onClose={() => setSettingsModalOpen(false)}
-          onRefreshAll={() => {
-            refreshAll();
-            showToast('Aktualizuję dane pogodowe...', 'info');
-          }}
+          onRefreshAll={handleRefreshAll}
           onRetryGps={() => {
             retryGps();
             showToast('Wyszukuję pozycję GPS...', 'info');
           }}
           weatherLoading={weatherLoading}
           citiesCount={cities.length}
+          savedForecastCount={savedForecastCount}
+          update={pwaUpdate}
           onClearCache={() => refreshAll()}
           showToast={showToast}
         />
@@ -816,8 +814,11 @@ export default function WeatherApp() {
 
       {/* Landscape Mode Chart (Full Viewport Overlay with Smooth Crossfade Transition) */}
       {isLandscapeMounted && (
-        <div
-          className={`fixed inset-0 z-[100] transition-opacity duration-300 ease-out ${
+        <dialog
+          ref={landscapeDialogRef}
+          aria-label="Wykres pogodowy"
+          onCancel={(event) => { event.preventDefault(); handleCloseLandscape(); }}
+          className={`fixed inset-0 m-0 h-dvh w-full max-h-none max-w-none overflow-hidden bg-transparent p-0 text-inherit transition-opacity duration-300 ease-out ${
             isLandscapeVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
           }`}
         >
@@ -825,9 +826,10 @@ export default function WeatherApp() {
             city={activeCity} 
             weather={activeWeather} 
             onClose={handleCloseLandscape} 
-            isManualOpen={manualLandscapeOpen}
+            isManualOpen={manualLandscapeOpen && !selectedForecastHour}
+            initialHour={selectedForecastHour}
           />
-        </div>
+        </dialog>
       )}
     </div>
   );

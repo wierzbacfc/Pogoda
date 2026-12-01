@@ -5,7 +5,7 @@ import { HourlyData } from '@/lib/types';
 import { ArrowUp, X, Droplets, Wind, Cloud, Gauge, Sun } from 'lucide-react';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import { getWeatherInfo } from '@/lib/weather-codes';
-import { formatPrecipitationProbability, getCloudCoverInfo, degreesToCardinal, scrollElementBy, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
+import { formatPrecipitationProbability, formatTemp, getGappedChartPaths, getCloudCoverInfo, degreesToCardinal, scrollElementBy, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
 
 interface DayDetailChartProps {
   dateStr: string;
@@ -121,11 +121,13 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
           hourNum,
           timeLabel: hourNum.toString(), // Clean number without minutes: e.g. 12, 13, 14
           temp: Math.round(hourlyData.temperature_2m[i] ?? 0),
+          hasTemp: hourlyData.temperature_2m[i] != null,
           apparentTemp: Math.round(hourlyData.apparent_temperature?.[i] ?? hourlyData.temperature_2m[i] ?? 0),
           weathercode: hourlyData.weathercode[i] ?? 0,
           isDay: hourlyData.is_day[i] === 1,
           cloudCover: Math.round(hourlyData.cloudcover?.[i] ?? 0),
           precipAmount: hourlyData.precipitation?.[i] ?? 0,
+          hasPrecipAmount: hourlyData.precipitation?.[i] != null,
           precipProb: hourlyData.precipitation_probability?.[i] ?? null,
           windSpeed: Math.round(hourlyData.windspeed_10m?.[i] ?? 0),
           windDir: Math.round(hourlyData.winddirection_10m?.[i] ?? 0),
@@ -518,9 +520,9 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
     if (hours.length === 0) {
       return { minTemp: 0, maxTemp: 0, avgCloud: 0, totalRain: 0, maxRain: 0, maxWind: 0 };
     }
-    const temps = hours.map((h) => h.temp);
-    const minTemp = Math.min(...temps);
-    const maxTemp = Math.max(...temps);
+    const temps = hours.filter(h => h.hasTemp).map(h => h.temp);
+    const minTemp = temps.length ? Math.min(...temps) : 0;
+    const maxTemp = temps.length ? Math.max(...temps) : 0;
     const totalRain = hours.reduce((acc, h) => acc + h.precipAmount, 0);
     const maxRain = Math.max(...hours.map((h) => h.precipAmount));
     const maxWind = Math.max(...hours.map((h) => h.windSpeed));
@@ -538,7 +540,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
       if (isToday) {
         targetHourIndex = hours.findIndex((h) => h.idx === currentIdx);
         if (targetHourIndex === -1) {
-          const currentHour = new Date().getHours();
+          const currentHour = Number(hourlyData.time[currentIdx]?.slice(11, 13));
           targetHourIndex = hours.findIndex((h) => h.hourNum === currentHour);
         }
       } else {
@@ -555,7 +557,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
     }, 60);
 
     return () => clearTimeout(timer);
-  }, [isToday, currentIdx, hours, colWidth]);
+  }, [isToday, currentIdx, hourlyData.time, hours, colWidth]);
 
   if (hours.length === 0) {
     return (
@@ -593,19 +595,21 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
     y: getCloudY(h.cloudCover),
   }));
 
-  const tempSplineD = getSvgSpline(tempPoints);
+  const tempPaths = getGappedChartPaths(tempPoints, index => hours[index].hasTemp, getSvgSpline);
+  const tempSplineD = tempPaths.line;
   const cloudSplineD = getSvgSpline(cloudPoints);
 
   const firstX = tempPoints[0]?.x ?? 0;
   const lastX = tempPoints[tempPoints.length - 1]?.x ?? chartWidth;
-  const tempAreaD = `${tempSplineD} L ${lastX.toFixed(1)} 54 L ${firstX.toFixed(1)} 54 Z`;
+  const tempAreaD = tempPaths.area(54);
 
   // Cloud ceiling path starts at (firstX, 0), follows spline of cloud ceiling down, and closes at (lastX, 0)
   const cloudCeilingAreaD = `M ${firstX.toFixed(1)} 0 L ${cloudSplineD.slice(1)} L ${lastX.toFixed(1)} 0 Z`;
 
-  const maxTempIdx = hours.findIndex(h => h.temp === stats.maxTemp);
-  const minTempIdx = hours.findIndex(h => h.temp === stats.minTemp);
+  const maxTempIdx = hours.findIndex(h => h.hasTemp && h.temp === stats.maxTemp);
+  const minTempIdx = hours.findIndex(h => h.hasTemp && h.temp === stats.minTemp);
   const maxRainCap = Math.max(1.5, Math.ceil(stats.maxRain * 1.25 * 10) / 10);
+  const strongestWindIndex = hours.findIndex(hour => hour.windSpeed === stats.maxWind);
 
   return (
     <div
@@ -686,7 +690,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                       {info.label}
                     </span>
                     <span className="text-[9.5px] text-zinc-300 tabular-nums leading-tight mt-0.5">
-                      <strong className="text-white font-bold">{activeHour.temp}°</strong>
+                      <strong className="text-white font-bold">{formatTemp(activeHour.hasTemp ? activeHour.temp : null)}</strong>
                       <span className="text-zinc-400 ml-1.5">odcz. {activeHour.apparentTemp}°</span>
                     </span>
                   </div>
@@ -728,7 +732,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                   <span className="text-[8px] font-bold uppercase tracking-wider text-zinc-400 truncate">Opady</span>
                 </div>
                 <span className="text-xs font-black text-cyan-300 tabular-nums my-0.5">
-                  {activeHour.precipAmount > 0 ? `${activeHour.precipAmount.toFixed(1)} mm` : '0.0 mm'}
+                  {activeHour.hasPrecipAmount ? `${activeHour.precipAmount.toFixed(1)} mm` : '— mm'}
                 </span>
                 <span className="text-[7.5px] text-cyan-300/90 font-medium truncate leading-none tabular-nums">
                   {activeHour.precipProb === null ? 'Brak danych o szansie' : `${formatPrecipitationProbability(activeHour.precipProb)} szans`}
@@ -793,7 +797,10 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
               const shouldShowLabel = isCurrent || isScrubActive || isEvenHour;
 
               return (
-                <div
+                <button
+                  type="button"
+                  aria-label={`Szczegóły pogody o ${h.hourNum.toString().padStart(2, '0')}:00`}
+                  aria-pressed={isScrubActive}
                   key={h.idx}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -801,7 +808,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                     openOrUpdateHud(idx);
                     scheduleAutoDismiss(7000);
                   }}
-                  className={`flex flex-col items-center justify-center py-0.5 rounded-md transition-all cursor-pointer ${
+                  className={`flex flex-col items-center justify-center py-0.5 rounded-md transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-300 ${
                     isScrubActive
                       ? 'bg-cyan-500/40 border border-cyan-300 text-cyan-100 shadow-[0_0_10px_rgba(34,211,238,0.7)] scale-105 z-10'
                       : isCurrent
@@ -830,7 +837,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                       ·
                     </span>
                   )}
-                </div>
+                </button>
               );
             })}
           </div>
@@ -959,6 +966,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
 
                 {/* 3. TEMPERATURE NODES & DEGREE LABELS (FOR EVERY HOUR) */}
                 {tempPoints.map((p, idx) => {
+                  if (!hours[idx].hasTemp) return <text key={idx} x={p.x} y={38} textAnchor="middle" fill="#a1a1aa" fontSize="9">—</text>;
                   const isCurrent = isToday && hours[idx].idx === currentIdx;
                   const isPeak = idx === maxTempIdx;
                   const isLow = idx === minTempIdx && stats.maxTemp !== stats.minTemp;
@@ -1001,7 +1009,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                         stroke="#09090b"
                         strokeWidth="1"
                       />
-                      <text
+                      {(isPeak || isLow || isScrubActive) && <text
                         x={p.x}
                         y={p.y - 5.5}
                         fill="#ffffff"
@@ -1011,7 +1019,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                         className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
                       >
                         {hours[idx].temp}°
-                      </text>
+                      </text>}
                     </g>
                   );
                 })}
@@ -1050,7 +1058,9 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
 
                 return (
                   <div key={idx} className="flex flex-col items-center justify-end h-full" title={h.precipProb === null ? 'Brak danych o szansie opadów' : undefined}>
-                    {hasAmount ? (
+                    {!h.hasPrecipAmount ? (
+                      <span className="text-[8px] text-zinc-300" title="Brak danych o ilości opadów">—</span>
+                    ) : hasAmount ? (
                       <>
                         <span className="text-[7.5px] tabular-nums font-extrabold text-cyan-300 drop-shadow-[0_0_3px_rgba(34,211,238,0.7)] leading-none mb-0.5">
                           {h.precipAmount.toFixed(1)}
@@ -1111,12 +1121,12 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                         className="shrink-0 transition-transform"
                         strokeWidth={3}
                       />
-                      <span
+                      {(isScrubActive || idx === strongestWindIndex) && <span
                         style={{ color: windColor }}
                         className="text-[8.5px] font-mono tabular-nums font-extrabold leading-none"
                       >
                         {h.windSpeed}
-                      </span>
+                      </span>}
                     </div>
 
                     {/* Visual speed intensity bar */}

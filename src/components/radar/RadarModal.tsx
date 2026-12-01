@@ -18,7 +18,7 @@ const OVERLAY_OPTIONS: L.TileLayerOptions = {
 
 const MAP_ZOOM = 8;
 const CONTROL_STYLE = 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-zinc-900/95 text-zinc-100 transition hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-40';
-const MODE_LABELS = { forecast: 'Prognoza', radar: 'Radar' } as const;
+const MODE_LABELS = { forecast: 'Prognoza 12 h', radar: 'Ostatnie pomiary' } as const;
 
 interface RadarMapProps {
   latitude: number;
@@ -289,7 +289,7 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
           {hasCoordinates && time !== undefined && (
             <>
               <div className="flex flex-wrap justify-between gap-1 text-xs tabular-nums">
-                <span>{isForecast ? 'Prognoza' : 'Obraz'} <time dateTime={new Date(time * 1000).toISOString()} className="font-bold">{currentTime}</time></span>
+                <span>{isForecast ? 'Prognoza' : 'Pomiar'} <time dateTime={new Date(time * 1000).toISOString()} className="font-bold">{currentTime}</time></span>
                 <span className="text-zinc-300">{isForecast ? 'Do' : 'Najnowszy obraz'} {endTime}</span>
               </div>
               <div className="flex items-center gap-3">

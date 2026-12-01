@@ -3,6 +3,18 @@
 import React, { useEffect, useState } from 'react';
 import { X, RefreshCw, Navigation2, Sliders, Database, Download, CheckCircle2 } from 'lucide-react';
 import { useBottomSheetGestures } from '@/hooks/useBottomSheetGestures';
+import type { usePwaUpdate } from '@/components/ui/UpdatePrompt';
+
+const updateLabels: Record<ReturnType<typeof usePwaUpdate>['status'], string> = {
+  idle: '',
+  checking: 'Sprawdzanie…',
+  installing: 'Pobieranie aktualizacji…',
+  ready: 'Nowa wersja jest gotowa',
+  applying: 'Uruchamianie nowej wersji…',
+  current: 'Masz najnowszą wersję',
+  unavailable: 'Sprawdzanie niedostępne',
+  error: 'Nie udało się sprawdzić aktualizacji',
+};
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -10,7 +22,9 @@ interface SettingsModalProps {
   onRefreshAll: () => void;
   onRetryGps: () => void;
   weatherLoading: boolean;
-  citiesCount?: number;
+  citiesCount: number;
+  savedForecastCount: number;
+  update: ReturnType<typeof usePwaUpdate>;
   onClearCache?: () => void;
   showToast?: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
@@ -21,14 +35,18 @@ export default function SettingsModal({
   onRefreshAll,
   onRetryGps,
   weatherLoading,
-  citiesCount = 3,
+  citiesCount,
+  savedForecastCount,
+  update,
   onClearCache,
   showToast,
 }: SettingsModalProps) {
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [isInstalled, setIsInstalled] = useState(false);
+  const updateBusy = ['checking', 'installing', 'applying'].includes(update.status);
 
   const {
+    dialogRef,
     isDragging,
     sheetStyle,
     backdropOpacity,
@@ -108,7 +126,12 @@ export default function SettingsModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end pointer-events-auto">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="settings-heading"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      className="fixed inset-0 m-0 h-dvh w-full max-h-none max-w-none flex flex-col justify-end overflow-hidden bg-transparent p-0 text-inherit backdrop:bg-transparent"
+    >
       {/* Backdrop */}
       <div 
         className="fixed inset-0 bg-black/70 backdrop-blur-md transition-opacity duration-300 animate-in fade-in"
@@ -142,7 +165,7 @@ export default function SettingsModal({
               <Sliders size={15} />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white tracking-tight">Ustawienia</h2>
+              <h2 id="settings-heading" className="text-base font-bold text-white tracking-tight">Ustawienia</h2>
             </div>
           </div>
           <button
@@ -179,7 +202,7 @@ export default function SettingsModal({
               <span>Pamięć podręczna</span>
             </div>
             <span className="font-semibold text-zinc-300 text-[11px]">
-              {citiesCount} na liście miast
+              {savedForecastCount} z {citiesCount} · prognoza offline
             </span>
           </div>
 
@@ -203,46 +226,34 @@ export default function SettingsModal({
 
           <div className="border-t border-white/5" />
 
-          <div className="flex items-center justify-between">
-            <span className="text-zinc-400 font-medium">Aktualizacje</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-zinc-400 font-medium">Aktualizacje</span>
+              <p role="status" className="text-[11px] text-zinc-300">{updateLabels[update.status]}</p>
+            </div>
             <button
-              onClick={async () => {
-                if ('serviceWorker' in navigator) {
-                  try {
-                    const reg = await navigator.serviceWorker.getRegistration();
-                    if (reg) {
-                      await reg.update();
-                      if (reg.waiting) {
-                        showToast?.('Znaleziono aktualizację! Przeładowuję...', 'info');
-                        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-                        setTimeout(() => window.location.reload(), 600);
-                      } else {
-                        showToast?.('Aplikacja jest w najnowszej wersji', 'success');
-                      }
-                    } else {
-                      showToast?.('Brak aktywnego Service Workera', 'info');
-                    }
-                  } catch {
-                    showToast?.('Nie udało się sprawdzić aktualizacji', 'error');
-                  }
-                } else {
-                  showToast?.('Przeglądarka nie obsługuje Service Worker', 'info');
-                }
-              }}
-              className="text-[11px] text-blue-400 hover:text-blue-300 font-bold flex items-center gap-1 underline"
+              type="button"
+              onClick={update.status === 'ready' ? update.applyUpdate : update.checkForUpdate}
+              disabled={updateBusy}
+              className="shrink-0 text-[11px] text-blue-400 hover:text-blue-300 font-bold flex items-center gap-1 underline disabled:opacity-60"
             >
-              <RefreshCw size={11} /> Sprawdź aktualizacje
+              <RefreshCw size={11} className={updateBusy ? 'animate-spin' : undefined} />
+              {update.status === 'ready' ? 'Uruchom ponownie' : 'Sprawdź'}
             </button>
           </div>
 
           <div className="border-t border-white/5" />
 
-          <button
-            onClick={handleClearData}
-            className="w-full py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] active:scale-95 border border-white/5 text-[11px] text-zinc-300 font-medium transition-all"
-          >
-            Wyczyść pamięć podręczną pogody
-          </button>
+          <details className="text-[11px] text-zinc-300">
+            <summary className="cursor-pointer">Czynności dodatkowe</summary>
+            <button
+              type="button"
+              onClick={handleClearData}
+              className="mt-2 w-full py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] active:scale-95 border border-white/5 font-medium transition-all"
+            >
+              Wyczyść pamięć podręczną pogody
+            </button>
+          </details>
         </div>
 
         {/* Action Buttons */}
@@ -270,6 +281,6 @@ export default function SettingsModal({
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

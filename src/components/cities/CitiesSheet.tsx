@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { City, WeatherResult, GeocodingResult } from '@/lib/types';
 import { searchCity } from '@/lib/api';
-import { gpsDistance } from '@/lib/utils';
 import CityCard from './CityCard';
 import { Search, Settings, X, Plus, MapPin, Loader2 } from 'lucide-react';
 import { useBottomSheetGestures } from '@/hooks/useBottomSheetGestures';
@@ -13,36 +12,46 @@ interface CitiesSheetProps {
   onClose: () => void;
   cities: City[];
   weatherMap: Map<string | number, WeatherResult>;
+  statusMap: ReadonlyMap<City['id'], { loading: boolean }>;
+  now: number;
   activeCityIndex: number;
   onSelectCity: (index: number) => void;
   onDeleteCity: (index: number) => void;
   onAddCity: (city: City) => void;
   onOpenSettings: () => void;
   onRetryGps?: () => void;
-  showToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
+
+type SearchResponse = {
+  query: string;
+} & ({ results: GeocodingResult[]; failed: false } | { failed: true });
 
 export default function CitiesSheet({
   isOpen,
   onClose,
   cities,
   weatherMap,
+  statusMap,
+  now,
   activeCityIndex,
   onSelectCity,
   onDeleteCity,
   onAddCity,
   onOpenSettings,
   onRetryGps,
-  showToast,
 }: CitiesSheetProps) {
   const [query, setQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<GeocodingResult[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState(false);
+  const [searchResponse, setSearchResponse] = useState<SearchResponse | null>(null);
   const [mountedInDom, setMountedInDom] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const searchQuery = query.trim();
+  const hasSearchQuery = searchQuery.length >= 2;
+  const currentResponse = searchResponse?.query === searchQuery ? searchResponse : null;
+  const searchResults = currentResponse && !currentResponse.failed ? currentResponse.results : [];
+  const searching = hasSearchQuery && !currentResponse;
+  const searchError = currentResponse?.failed === true;
 
   const {
+    dialogRef,
     isDragging,
     isClosing,
     triggerClose,
@@ -61,7 +70,6 @@ export default function CitiesSheet({
     if (isOpen) {
       document.body.style.overflow = 'hidden';
       setQuery('');
-      setSearchResults([]);
       const raf = requestAnimationFrame(() => {
         setMountedInDom(true);
       });
@@ -77,48 +85,30 @@ export default function CitiesSheet({
 
   // Debounced search
   useEffect(() => {
-    if (!query.trim() || query.trim().length < 2) {
-      setSearchResults([]);
-      setSearching(false);
-      setSearchError(false);
-      return;
-    }
+    setSearchResponse(null);
+    if (!isOpen || !hasSearchQuery) return;
 
-    setSearching(true);
+    const request = new AbortController();
     const timer = setTimeout(async () => {
-      setSearchError(false);
       try {
-        const results = await searchCity(query);
-        setSearchResults(results || []);
+        const results = await searchCity(searchQuery, request.signal);
+        if (!request.signal.aborted) {
+          setSearchResponse({ query: searchQuery, results, failed: false });
+        }
       } catch (err) {
+        if (request.signal.aborted) return;
         console.error('Search error:', err);
-        setSearchError(true);
-        setSearchResults([]);
-      } finally {
-        setSearching(false);
+        setSearchResponse({ query: searchQuery, failed: true });
       }
     }, 350);
 
-    return () => clearTimeout(timer);
-  }, [query]);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [isOpen, hasSearchQuery, searchQuery]);
 
   const handleAddSearchResult = (result: GeocodingResult) => {
-    const existingNearby = cities.find(c => {
-      if (c.id === result.id || c.name.toLowerCase() === result.name.toLowerCase()) return true;
-      if (c.latitude != null && c.longitude != null && result.latitude != null && result.longitude != null) {
-        const dist = gpsDistance(c.latitude, c.longitude, result.latitude, result.longitude);
-        return dist < 15;
-      }
-      return false;
-    });
-
-    if (existingNearby) {
-      showToast(`Ta okolica (${existingNearby.name}) jest już na Twojej liście`, 'info');
-      setQuery('');
-      setSearchResults([]);
-      return;
-    }
-
     const newCity: City = {
       id: result.id,
       name: result.name,
@@ -131,7 +121,6 @@ export default function CitiesSheet({
 
     onAddCity(newCity);
     setQuery('');
-    setSearchResults([]);
   };
 
   if (!isOpen) return null;
@@ -146,7 +135,12 @@ export default function CitiesSheet({
   const effectiveBackdropOpacity = !mountedInDom ? 0 : backdropOpacity;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end pointer-events-auto overflow-hidden">
+    <dialog
+      ref={dialogRef}
+      aria-label="Lista miast"
+      onCancel={(event) => { event.preventDefault(); triggerClose(); }}
+      className="fixed inset-0 m-0 h-dvh w-full max-h-none max-w-none flex flex-col justify-end overflow-hidden bg-transparent p-0 text-inherit backdrop:bg-transparent"
+    >
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/65 backdrop-blur-xs transition-opacity duration-280"
@@ -173,23 +167,24 @@ export default function CitiesSheet({
         {/* Sheet Title */}
         <div className="flex items-center justify-between px-1 pt-0.5 pb-0.5 border-b border-white/5 select-none">
           <span className="text-xs uppercase tracking-wider font-bold text-zinc-300">
-            {query.trim().length >= 2 ? 'Wyniki wyszukiwania' : `Moje lokalizacje (${cities.length})`}
+            {hasSearchQuery ? 'Wyniki wyszukiwania' : `Moje lokalizacje (${cities.length})`}
           </span>
           <span className="text-[10px] text-zinc-500 font-medium">
-            {query.trim().length >= 2 ? 'Wybierz miasto, aby dodać' : 'Przeciągnij w dół / Cofnij'}
+            {hasSearchQuery ? 'Wybierz miasto, aby dodać' : 'Przeciągnij w dół / Cofnij'}
           </span>
         </div>
 
         {/* Scrollable Content (Cities List or Search Results) */}
         <div data-scrollable="true" className="flex-1 min-h-0 overflow-y-auto max-h-[65vh] flex flex-col gap-2.5 py-1 pr-0.5 scrollbar-hide">
-          {query.trim().length >= 2 ? (
+          {hasSearchQuery ? (
             /* Search Results */
             searchResults.length > 0 ? (
               searchResults.map((result) => (
-                <div
+                <button
+                  type="button"
                   key={result.id}
                   onClick={() => handleAddSearchResult(result)}
-                  className="flex items-center gap-3.5 p-3 rounded-2xl bg-white/5 border border-white/5 hover:bg-white/10 hover:border-white/10 transition-all active:scale-[0.98] cursor-pointer shrink-0"
+                  className="flex items-center gap-3.5 p-3 rounded-2xl bg-white/5 border border-white/5 hover:bg-white/10 hover:border-white/10 transition-all active:scale-[0.98] cursor-pointer shrink-0 text-left focus-visible:outline-2 focus-visible:outline-sky-300 focus-visible:-outline-offset-2"
                 >
                   <div className="w-8 h-8 rounded-xl bg-blue-500/15 border border-blue-400/25 flex items-center justify-center text-blue-400 shrink-0">
                     <MapPin size={15} />
@@ -203,7 +198,7 @@ export default function CitiesSheet({
                   <div className="w-7 h-7 rounded-full bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-400 shrink-0">
                     <Plus size={14} />
                   </div>
-                </div>
+                </button>
               ))
             ) : !searching && !searchError ? (
               <div className="text-center py-8 text-zinc-500 text-xs">
@@ -223,6 +218,8 @@ export default function CitiesSheet({
                   key={city.id}
                   city={city}
                   weather={weather}
+                  weatherLoading={statusMap.get(city.id)?.loading}
+                  now={now}
                   isActive={index === activeCityIndex}
                   index={index}
                   onSelect={(idx) => {
@@ -242,7 +239,6 @@ export default function CitiesSheet({
           <div className="relative flex-1">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400" />
             <input
-              ref={inputRef}
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -283,6 +279,6 @@ export default function CitiesSheet({
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

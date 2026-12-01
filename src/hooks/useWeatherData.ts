@@ -1,318 +1,176 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { fetchWeatherData, fetchAirQuality, prepareWeatherData } from '@/lib/api';
-import { gpsDistance } from '@/lib/utils';
+import { gpsDistance, GPS_WEATHER_DISTANCE_KM } from '@/lib/utils';
 import type { City, WeatherResult } from '@/lib/types';
 
 const CACHE_TTL = 600_000; // 10 minutes
 const WEATHER_CACHE_VERSION = 2;
 
-function loadInitialWeatherCache(cities: City[]): Map<string | number, WeatherResult> {
-  const map = new Map<string | number, WeatherResult>();
-  if (typeof window === 'undefined') return map;
+function matchesLocation(city: City, lat?: number, lon?: number) {
+  if (!city.isGps) return true;
+  return city.latitude !== null && city.longitude !== null &&
+    typeof lat === 'number' && typeof lon === 'number' &&
+    gpsDistance(city.latitude, city.longitude, lat, lon) < GPS_WEATHER_DISTANCE_KM;
+}
 
+function readWeatherCache(city: City) {
   try {
-    // 1. Direct match for current cities
-    for (const city of cities) {
-      const cacheKey = `wpwa_weather_${city.id}`;
-      const cached = localStorage.getItem(cacheKey);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          parsed.data = prepareWeatherData(parsed.data);
-          if (parsed.data && parsed.data.hourly?.time?.length > 0) {
-            map.set(city.id, {
-              hourly: parsed.data.hourly,
-              daily: parsed.data.daily,
-              timezone: parsed.data.timezone,
-              utc_offset_seconds: parsed.data.utc_offset_seconds,
-              airQuality: parsed.airQuality || undefined,
-              meta: {
-                fetchedAt: parsed.timestamp || Date.now(),
-                fromCache: true,
-                lat: city.latitude ?? 0,
-                lon: city.longitude ?? 0,
-              },
-            });
-          }
-        } catch (_) {}
-      }
-    }
-
-    // 2. Scan all wpwa_weather_ keys to ensure no cached city is missed
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key && key.startsWith('wpwa_weather_')) {
-        const rawId = key.replace('wpwa_weather_', '');
-        const cityId = rawId === 'gps' ? 'gps' : (isNaN(Number(rawId)) ? rawId : Number(rawId));
-        if (!map.has(cityId)) {
-          const cached = localStorage.getItem(key);
-          if (cached) {
-            try {
-              const parsed = JSON.parse(cached);
-              parsed.data = prepareWeatherData(parsed.data);
-              if (parsed.data && parsed.data.hourly?.time?.length > 0) {
-                map.set(cityId, {
-                  hourly: parsed.data.hourly,
-                  daily: parsed.data.daily,
-                  timezone: parsed.data.timezone,
-                  utc_offset_seconds: parsed.data.utc_offset_seconds,
-                  airQuality: parsed.airQuality || undefined,
-                  meta: {
-                    fetchedAt: parsed.timestamp || Date.now(),
-                    fromCache: true,
-                    lat: parsed.coords?.latitude ?? 0,
-                    lon: parsed.coords?.longitude ?? 0,
-                  },
-                });
-              }
-            } catch (_) {}
-          }
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('Initial cache load error:', e);
+    const stored = JSON.parse(localStorage.getItem(`wpwa_weather_${city.id}`) ?? 'null');
+    if (!stored || !matchesLocation(city, stored.coords?.latitude, stored.coords?.longitude)) return null;
+    const data = prepareWeatherData(stored.data);
+    if (!data) return null;
+    const result: WeatherResult = {
+      hourly: data.hourly,
+      daily: data.daily,
+      timezone: data.timezone,
+      utc_offset_seconds: data.utc_offset_seconds,
+      airQuality: stored.airQuality || undefined,
+      meta: {
+        fetchedAt: Number.isFinite(stored.timestamp) ? stored.timestamp : 0,
+        fromCache: true,
+        lat: stored.coords?.latitude ?? city.latitude ?? 0,
+        lon: stored.coords?.longitude ?? city.longitude ?? 0,
+      },
+    };
+    return { result, fresh: stored.version === WEATHER_CACHE_VERSION &&
+      Date.now() - result.meta.fetchedAt < CACHE_TTL };
+  } catch {
+    return null;
   }
+}
 
-  return map;
+export function getSavedForecastCount(cities: City[]) {
+  return cities.filter(city => readWeatherCache(city) !== null).length;
+}
+
+type FetchOutcome = 'updated' | 'cached' | 'failed' | 'superseded';
+
+interface CityWeatherState {
+  lat: number;
+  lon: number;
+  weather?: WeatherResult;
+  loading: boolean;
+  failed: boolean;
 }
 
 export function useWeatherData(cities: City[], gpsCoordsReady: boolean) {
-  const [weatherMap, setWeatherMap] = useState<Map<string | number, WeatherResult>>(() =>
-    loadInitialWeatherCache(cities)
-  );
-  const [loading, setLoading] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return true;
-    const initialCache = loadInitialWeatherCache(cities);
-    return initialCache.size === 0;
-  });
-  const [fetchError, setFetchError] = useState<string | null>(null);
-  const lastRefreshTimeRef = useRef<number>(0);
-  const isFetchingRef = useRef(false);
+  const recordsRef = useRef(new Map<City['id'], CityWeatherState>());
+  const [records, setRecords] = useState(recordsRef.current);
+  const requests = useRef(new Map<City['id'], { lat: number; lon: number; done: Promise<FetchOutcome> }>());
+  const lastRefreshTimeRef = useRef(0);
 
-  const fetchForCity = useCallback(async (city: City, force = false) => {
-    if (city.latitude === null || city.longitude === null) return;
-
-    const cacheKey = `wpwa_weather_${city.id}`;
-    let isCachedFresh = false;
-
-    // 1. Check cache (Stale-While-Revalidate)
-    try {
-      const cached = localStorage.getItem(cacheKey);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        parsed.data = prepareWeatherData(parsed.data);
-        // Zawsze pokazujemy dane z cache od razu, by przyspieszyć start aplikacji
-        if (parsed.data && parsed.data.hourly?.time?.length > 0) {
-          const fetchedAt = parsed.timestamp || 0;
-          const isFresh = parsed.version === WEATHER_CACHE_VERSION && (Date.now() - fetchedAt) < CACHE_TTL;
-          const result: WeatherResult = {
-            hourly: parsed.data.hourly,
-            daily: parsed.data.daily,
-            timezone: parsed.data.timezone,
-            utc_offset_seconds: parsed.data.utc_offset_seconds,
-            airQuality: parsed.airQuality || undefined,
-            meta: {
-              fetchedAt: fetchedAt || Date.now(),
-              fromCache: true,
-              lat: city.latitude,
-              lon: city.longitude,
-            },
-          };
-          setWeatherMap(prev => new Map(prev).set(city.id, result));
-          if (!force && isFresh) {
-            isCachedFresh = true;
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('Cache read error for', city.id, e);
-    }
-
-    if (isCachedFresh) {
-      return; // Cache jest świeży (< 10 min), oszczędzamy CPU, wątek JS i sieć
-    }
-
-    // 2. Fetch fresh data
-    try {
-      const [data, airQuality] = await Promise.all([
-        fetchWeatherData(city.latitude, city.longitude),
-        fetchAirQuality(city.latitude, city.longitude),
-      ]);
-
-      const result: WeatherResult = {
-        hourly: data.hourly,
-        daily: data.daily,
-        timezone: data.timezone,
-        utc_offset_seconds: data.utc_offset_seconds,
-        airQuality: airQuality || undefined,
-        meta: {
-          fetchedAt: Date.now(),
-          fromCache: false,
-          lat: city.latitude,
-          lon: city.longitude,
-        },
-      };
-
-      // Save to cache
-      try {
-        const cachePayload = {
-          version: WEATHER_CACHE_VERSION,
-          data,
-          airQuality: airQuality || undefined,
-          timestamp: Date.now(),
-          coords: city.isGps ? { latitude: city.latitude, longitude: city.longitude } : undefined,
-        };
-        localStorage.setItem(cacheKey, JSON.stringify(cachePayload));
-      } catch (e) {
-        console.warn('Cache write error', e);
-      }
-
-      setWeatherMap(prev => new Map(prev).set(city.id, result));
-      setFetchError(null);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Błąd pobierania danych';
-      console.error('Fetch failed for', city.id, err);
-      setFetchError(message);
-
-      // 3. Fallback to expired cache if available
-      try {
-        const cached = localStorage.getItem(cacheKey);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          parsed.data = prepareWeatherData(parsed.data);
-          if (parsed.data && parsed.data.hourly?.time?.length > 0) {
-            const result: WeatherResult = {
-              hourly: parsed.data.hourly,
-              daily: parsed.data.daily,
-              timezone: parsed.data.timezone,
-              utc_offset_seconds: parsed.data.utc_offset_seconds,
-              airQuality: parsed.airQuality || undefined,
-              meta: {
-                fetchedAt: parsed.timestamp || 0,
-                fromCache: true,
-                isFallback: true,
-                lat: city.latitude,
-                lon: city.longitude,
-              },
-            };
-            setWeatherMap(prev => new Map(prev).set(city.id, result));
-          }
-        }
-      } catch (fallbackErr) {
-        console.warn('Failed to load fallback cache for', city.id);
-      }
-    }
+  const saveRecord = useCallback((id: City['id'], state: CityWeatherState) => {
+    recordsRef.current = new Map(recordsRef.current).set(id, state);
+    setRecords(recordsRef.current);
   }, []);
 
-  const refreshAll = useCallback(async (currentCities: City[], force = false) => {
-    if (isFetchingRef.current) return;
-    const now = Date.now();
-    // Zabezpieczenie przed kaskadowym odpalaniem na starcie (min. 15s przerwy chyba że wymuszono)
-    if (!force && now - lastRefreshTimeRef.current < 15_000) return;
-
-    isFetchingRef.current = true;
-    lastRefreshTimeRef.current = now;
-
-    try {
-      const validCities = currentCities.filter(c => c.latitude !== null && c.longitude !== null);
-      if (validCities.length === 0) return;
-
-      // Priorytetyzacja: natychmiast odpytujemy aktywne/pierwsze miasto, a pozostałe z lekkim opóźnieniem
-      const firstCity = validCities[0];
-      const remainingCities = validCities.slice(1);
-
-      await fetchForCity(firstCity, force);
-
-      if (remainingCities.length > 0) {
-        await new Promise(r => setTimeout(r, 60));
-        await Promise.allSettled(remainingCities.map(city => fetchForCity(city, force)));
+  const { weatherMap, statusMap, loading } = useMemo(() => {
+    const weatherMap = new Map<City['id'], WeatherResult>();
+    const statusMap = new Map<City['id'], { loading: boolean; failed: boolean }>();
+    for (const city of cities) {
+      const record = records.get(city.id);
+      const sameRequest = record && record.lat === city.latitude && record.lon === city.longitude;
+      if (record?.weather && matchesLocation(city, record.weather.meta.lat, record.weather.meta.lon)) {
+        weatherMap.set(city.id, record.weather);
       }
-    } finally {
-      setLoading(false);
-      isFetchingRef.current = false;
+      statusMap.set(city.id, {
+        loading: sameRequest ? record.loading : city.latitude !== null && city.longitude !== null,
+        failed: sameRequest ? record.failed : city.latitude === null || city.longitude === null,
+      });
     }
-  }, [fetchForCity]);
+    return { weatherMap, statusMap, loading: [...statusMap.values()].some(status => status.loading) };
+  }, [cities, records]);
 
-  // Stable dependency key
-  const citiesKey = cities.map(c => `${c.id}:${c.latitude}:${c.longitude}`).join('|');
+  const fetchForCity = useCallback((city: City, force = false): Promise<FetchOutcome> => {
+    const { latitude: lat, longitude: lon } = city;
+    if (lat === null || lon === null) return Promise.resolve('failed');
 
-  // Immediately hydrate any unpopulated city from cache when cities change
+    const previousRequest = requests.current.get(city.id);
+    if (previousRequest?.lat === lat && previousRequest.lon === lon) return previousRequest.done;
+    // A response from the previous GPS position must never overwrite the new one.
+    requests.current.delete(city.id);
+
+    const previous = recordsRef.current.get(city.id)?.weather;
+    const cached = readWeatherCache(city);
+    const matchingPrevious = previous && matchesLocation(city, previous.meta.lat, previous.meta.lon) ? previous : undefined;
+    const saved = matchingPrevious && matchingPrevious.meta.fetchedAt >= (cached?.result.meta.fetchedAt ?? 0)
+      ? matchingPrevious
+      : cached?.result;
+    const fresh = saved && (cached?.fresh || (!saved.meta.fromCache && Date.now() - saved.meta.fetchedAt < CACHE_TTL));
+    if (fresh && !force && !saved.meta.isFallback) {
+      saveRecord(city.id, { lat, lon, weather: saved, loading: false, failed: false });
+      return Promise.resolve('cached');
+    }
+    saveRecord(city.id, { lat, lon, weather: saved, loading: true, failed: false });
+
+    const isLatest: () => boolean = () => requests.current.get(city.id)?.done === done;
+    const done: Promise<FetchOutcome> = Promise.all([fetchWeatherData(lat, lon), fetchAirQuality(lat, lon)])
+      .then(([data, airQuality]): FetchOutcome => {
+        if (!isLatest()) return 'superseded';
+        const timestamp = Date.now();
+        const weather: WeatherResult = {
+          hourly: data.hourly,
+          daily: data.daily,
+          timezone: data.timezone,
+          utc_offset_seconds: data.utc_offset_seconds,
+          airQuality: airQuality || undefined,
+          meta: { fetchedAt: timestamp, fromCache: false, lat, lon },
+        };
+        try {
+          localStorage.setItem(`wpwa_weather_${city.id}`, JSON.stringify({
+            version: WEATHER_CACHE_VERSION,
+            data,
+            airQuality,
+            timestamp,
+            coords: city.isGps ? { latitude: lat, longitude: lon } : undefined,
+          }));
+        } catch {}
+        saveRecord(city.id, { lat, lon, weather, loading: false, failed: false });
+        return 'updated';
+      })
+      .catch((): FetchOutcome => {
+        if (!isLatest()) return 'superseded';
+        const weather = saved && { ...saved, meta: { ...saved.meta, fromCache: true, isFallback: true } };
+        saveRecord(city.id, { lat, lon, weather, loading: false, failed: true });
+        return 'failed';
+      })
+      .finally(() => {
+        if (isLatest()) requests.current.delete(city.id);
+      });
+
+    requests.current.set(city.id, { lat, lon, done });
+    return done;
+  }, [saveRecord]);
+
+  const refreshAll = useCallback(async (force = true) => {
+    lastRefreshTimeRef.current = Date.now();
+    return Promise.all(cities.map(city => fetchForCity(city, force)));
+  }, [cities, fetchForCity]);
+
+  const citiesKey = cities.map(city => `${city.id}:${city.latitude}:${city.longitude}`).join('|');
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    setWeatherMap(prev => {
-      const nextMap = new Map(prev);
-      let changed = false;
-      for (const city of cities) {
-        if (city.latitude === null || city.longitude === null) continue;
-        if (!nextMap.has(city.id)) {
-          const cacheKey = `wpwa_weather_${city.id}`;
-          const cached = localStorage.getItem(cacheKey);
-          if (cached) {
-            try {
-              const parsed = JSON.parse(cached);
-              parsed.data = prepareWeatherData(parsed.data);
-              if (parsed.data?.hourly?.time?.length > 0) {
-                nextMap.set(city.id, {
-                  hourly: parsed.data.hourly,
-                  daily: parsed.data.daily,
-                  timezone: parsed.data.timezone,
-                  utc_offset_seconds: parsed.data.utc_offset_seconds,
-                  airQuality: parsed.airQuality || undefined,
-                  meta: {
-                    fetchedAt: parsed.timestamp || Date.now(),
-                    fromCache: true,
-                    lat: city.latitude,
-                    lon: city.longitude,
-                  },
-                });
-                changed = true;
-              }
-            } catch (_) {}
-          }
-        }
-      }
-      return changed ? nextMap : prev;
-    });
-  }, [cities]);
-
-  useEffect(() => {
-    if (!gpsCoordsReady) return;
-    refreshAll(cities);
+    if (gpsCoordsReady) void refreshAll(false);
+    // An updated place name alone does not need another weather request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [citiesKey, gpsCoordsReady]);
 
-  // Auto-refresh on reconnect or tab focus
   useEffect(() => {
-    const handleOnline = () => {
-      refreshAll(cities);
-    };
-
+    if (!gpsCoordsReady) return;
+    const handleOnline = () => { void refreshAll(false); };
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        const elapsed = Date.now() - lastRefreshTimeRef.current;
-        if (elapsed > 300_000) {
-          refreshAll(cities);
-        }
+      if (document.visibilityState === 'visible' && Date.now() - lastRefreshTimeRef.current > 300_000) {
+        void refreshAll(false);
       }
     };
-
     window.addEventListener('online', handleOnline);
     document.addEventListener('visibilitychange', handleVisibilityChange);
-
     return () => {
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [citiesKey]);
+  }, [gpsCoordsReady, refreshAll]);
 
-  const refreshAllPublic = useCallback(async (force = true) => {
-    await refreshAll(cities, force);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [citiesKey, refreshAll]);
-
-  return { weatherMap, loading, error: fetchError, refreshAll: refreshAllPublic, fetchForCity };
+  return { weatherMap, statusMap, loading, refreshAll, fetchForCity };
 }
