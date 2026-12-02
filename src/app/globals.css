@@ -291,19 +291,19 @@ div[data-next-dev-tools] {
 
 /* Mobile GPU performance optimization:
    1. On mobile screens (max-width: 768px, e.g. Xiaomi 11), clamp heavy backdrop-blur (24-40px)
-      down to hardware-efficient 8px/6px blur. This prevents GPU framebuffer fill-rate saturation
+      down to lighter 4px/3px blur. This prevents GPU framebuffer fill-rate saturation
       on high-density (2.75x) 120Hz TBDR GPUs while retaining rich glass aesthetics.
    2. During active city swipe gesture and gliding transition (.is-swiping),
       temporarily disable backdrop-filter so the GPU can perform instant
       120 FPS hardware texture panning with zero Gaussian blur shader passes. */
 @media (max-width: 768px) {
   .backdrop-blur-2xl {
-    -webkit-backdrop-filter: blur(8px) !important;
-    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(4px) !important;
+    backdrop-filter: blur(4px) !important;
   }
   .backdrop-blur-xl {
-    -webkit-backdrop-filter: blur(6px) !important;
-    backdrop-filter: blur(6px) !important;
+    -webkit-backdrop-filter: blur(3px) !important;
+    backdrop-filter: blur(3px) !important;
   }
 
   .is-swiping *,
@@ -405,5 +405,12 @@ div[data-next-dev-tools] {
     border-top: 0;
     border-left: 1px solid rgb(255 255 255 / 0.1);
     padding: 8px 12px;
+  }
+}
+
+/* Avoid a separate filtered surface for every weather particle on mobile. */
+@media (max-width: 768px), (pointer: coarse) {
+  .weather-background .gpu-composited {
+    filter: none !important;
   }
 }

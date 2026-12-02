@@ -48,13 +48,13 @@ function WeatherSummaryTile({ label, value, children, expanded, onToggle, active
   return (
     <button type="button" data-summary-tile={kind} aria-expanded={expanded} onClick={onToggle}
       style={expanded && activeColor ? { borderColor: activeColor } : undefined}
-      className={`flex h-12 min-w-0 cursor-pointer flex-col justify-center gap-0.5 rounded-2xl border bg-white/[0.04] px-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-sky-300 ${expanded ? activeBorder : 'border-white/10 hover:border-white/20'}`}>
-      <span className="flex w-full min-w-0 items-center justify-between gap-1">
-        <span className="text-[10px] font-semibold text-zinc-300">{label}</span>
-        <span className="ml-auto flex items-baseline gap-0.5 text-lg leading-5 font-bold tabular-nums text-zinc-100">{value}</span>
+      className={`grid h-12 min-w-0 cursor-pointer grid-rows-[10px_18px_10px] rounded-xl border bg-white/[0.04] px-2.5 py-1 text-left transition-colors focus-visible:outline-2 focus-visible:outline-sky-300 ${expanded ? activeBorder : 'border-white/10 hover:border-white/20'}`}>
+      <span className="flex min-w-0 items-center justify-between gap-1">
+        <span className="text-[9px] leading-[10px] font-medium text-zinc-400">{label}</span>
         <ChevronDown size={10} aria-hidden="true" className={`shrink-0 text-zinc-400 ${expanded ? 'rotate-180' : ''}`} />
       </span>
-      <span className="block w-full truncate text-[10px] leading-3 text-zinc-300">{children}</span>
+      <span className="flex min-w-0 items-baseline gap-1 text-[17px] leading-[18px] font-bold tabular-nums text-zinc-100">{value}</span>
+      <span className="block min-w-0 truncate text-[9px] leading-[10px] text-zinc-300">{children}</span>
     </button>
   );
 }
@@ -136,7 +136,6 @@ function HeroSectionComponent({
   const windDir = validMetric(hourlyData.winddirection_10m[currentIdx]);
   const windDirDetails = windDir === null ? null : getWindDirectionDetails(windDir);
   const windTheme = getWindColorTheme(windSpeed ?? 0, windGusts ?? 0);
-  const windArrowRotation = ((windDir ?? 0) + 180) % 360;
   const aqiValue = summary.currentAir.value;
   const aqiStatus = getAqiStatus(aqiValue);
 
@@ -308,13 +307,13 @@ function HeroSectionComponent({
       <div ref={summaryTilesRef} className="grid grid-cols-2 gap-2">
         <WeatherSummaryTile label="Wiatr" kind="wind" expanded={expandedCard === 'wind'}
           onToggle={() => setExpandedCard(prev => prev === 'wind' ? null : 'wind')} activeBorder={windTheme.borderGlow}
-          value={<>{windDir !== null && <Navigation2 size={12} aria-hidden="true" className={`self-center fill-current ${windTheme.textColor}`} style={{ transform: `rotate(${windArrowRotation}deg)` }} />}{metricText(windSpeed)}<small className="text-[9px] font-normal text-zinc-400">km/h</small></>}>
-          Porywy <strong className="font-semibold text-blue-200">{metricText(windGusts)}</strong> km/h · {windDirDetails?.code ?? '—'}
+          value={<>{metricText(windSpeed)}<small className="text-[9px] leading-none font-normal text-zinc-400">km/h</small></>}>
+          Porywy <strong className="font-semibold text-blue-200">{metricText(windGusts)}</strong> · {windDirDetails?.code ?? '—'}
         </WeatherSummaryTile>
         <WeatherSummaryTile label="Powietrze" kind="aqi" expanded={expandedCard === 'aqi'}
           onToggle={() => setExpandedCard(prev => prev === 'aqi' ? null : 'aqi')} activeBorder="border-white/30" activeColor={aqiStatus.color}
-          value={<span style={{ color: aqiStatus.color }}>{metricText(aqiValue)}</span>}>
-          <span style={{ color: aqiStatus.color }}>{aqiStatus.label}</span><span className="text-zinc-400"> · EU AQI</span>
+          value={<><span style={{ color: aqiStatus.color }}>{metricText(aqiValue)}</span><small className="text-[9px] leading-none font-normal text-zinc-400">EU AQI</small></>}>
+          <span style={{ color: aqiStatus.color }}>{aqiStatus.label}</span>
         </WeatherSummaryTile>
       </div>
 

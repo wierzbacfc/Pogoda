@@ -6,6 +6,7 @@ import { getBgGradient, getWeatherEffectType } from '@/lib/weather-codes';
 interface DynamicBackgroundProps {
   weatherCode: number;
   isDay: boolean;
+  paused?: boolean;
 }
 
 interface RainParticle {
@@ -55,7 +56,7 @@ interface SunMote {
   delay: number;
 }
 
-function DynamicBackgroundComponent({ weatherCode, isDay }: DynamicBackgroundProps) {
+function DynamicBackgroundComponent({ weatherCode, isDay, paused = false }: DynamicBackgroundProps) {
   const gradient = getBgGradient(weatherCode, isDay);
   const effectType = getWeatherEffectType(weatherCode, isDay);
 
@@ -69,9 +70,29 @@ function DynamicBackgroundComponent({ weatherCode, isDay }: DynamicBackgroundPro
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, []);
 
+  const [isMobile, setIsMobile] = React.useState(false);
+  const [reducedMotion, setReducedMotion] = React.useState(false);
+  React.useEffect(() => {
+    const mobile = window.matchMedia('(max-width: 768px), (pointer: coarse)');
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => {
+      setIsMobile(mobile.matches);
+      setReducedMotion(reduced.matches);
+      setIsPageVisible(document.visibilityState === 'visible');
+    };
+    update();
+    mobile.addEventListener('change', update);
+    reduced.addEventListener('change', update);
+    return () => {
+      mobile.removeEventListener('change', update);
+      reduced.removeEventListener('change', update);
+    };
+  }, []);
+  const shouldAnimate = isPageVisible && !paused && !reducedMotion;
+
   // Rain particles: 2-plane depth (foreground crisp streaks + background fine blurred streaks)
   const rainParticles: RainParticle[] = useMemo(() => {
-    if (!isPageVisible || (effectType !== 'rain' && effectType !== 'storm')) return [];
+    if (!shouldAnimate || (effectType !== 'rain' && effectType !== 'storm')) return [];
     return Array.from({ length: 38 }).map((_, i) => ({
       id: i,
       left: (i * 2.65 + 1.2) % 100,
@@ -80,12 +101,13 @@ function DynamicBackgroundComponent({ weatherCode, isDay }: DynamicBackgroundPro
       delay: ((i * 11) % 20) * 0.1,
       opacity: i % 3 === 0 ? 0.65 : 0.35,
       isForeground: i % 3 === 0,
-    }));
-  }, [effectType, isPageVisible]);
+    }))
+    .filter((_, index) => !isMobile || index % 2 === 0);
+  }, [effectType, shouldAnimate, isMobile]);
 
   // Drizzle particles (mżawka - drobne, świetliste kropelki)
   const drizzleParticles: DrizzleParticle[] = useMemo(() => {
-    if (!isPageVisible || effectType !== 'drizzle') return [];
+    if (!shouldAnimate || effectType !== 'drizzle') return [];
     return Array.from({ length: 32 }).map((_, i) => ({
       id: i,
       left: (i * 3.1 + 1.5) % 98,
@@ -93,12 +115,13 @@ function DynamicBackgroundComponent({ weatherCode, isDay }: DynamicBackgroundPro
       duration: 1.1 + ((i * 3) % 5) * 0.12,
       delay: ((i * 9) % 25) * 0.1,
       opacity: 0.35 + ((i * 4) % 3) * 0.15,
-    }));
-  }, [effectType, isPageVisible]);
+    }))
+    .filter((_, index) => !isMobile || index % 2 === 0);
+  }, [effectType, shouldAnimate, isMobile]);
 
   // Snow particles: 2-plane depth (large soft blurred bokeh flakes + crisp foreground flakes)
   const snowParticles: SnowParticle[] = useMemo(() => {
-    if (!isPageVisible || effectType !== 'snow') return [];
+    if (!shouldAnimate || effectType !== 'snow') return [];
     return Array.from({ length: 30 }).map((_, i) => ({
       id: i,
       left: (i * 3.3 + 1.8) % 98,
@@ -106,12 +129,13 @@ function DynamicBackgroundComponent({ weatherCode, isDay }: DynamicBackgroundPro
       duration: i % 4 === 0 ? 4.5 + ((i * 3) % 3) : 3.2 + ((i * 5) % 4),
       delay: ((i * 7) % 30) * 0.1,
       isBokeh: i % 4 === 0,
-    }));
-  }, [effectType, isPageVisible]);
+    }))
+    .filter((_, index) => !isMobile || index % 2 === 0);
+  }, [effectType, shouldAnimate, isMobile]);
 
   // Star particles: bright glowing stars + faint twinkling background stars
   const starParticles: StarParticle[] = useMemo(() => {
-    if (!isPageVisible || (effectType !== 'starry' && effectType !== 'partly-night')) return [];
+    if (!shouldAnimate || (effectType !== 'starry' && effectType !== 'partly-night')) return [];
     const count = effectType === 'starry' ? 42 : 22;
     return Array.from({ length: count }).map((_, i) => ({
       id: i,
@@ -121,12 +145,13 @@ function DynamicBackgroundComponent({ weatherCode, isDay }: DynamicBackgroundPro
       duration: 1.6 + ((i * 2) % 3),
       delay: ((i * 5) % 30) * 0.1,
       isBright: i % 5 === 0,
-    }));
-  }, [effectType, isPageVisible]);
+    }))
+    .filter((_, index) => !isMobile || index % 2 === 0);
+  }, [effectType, shouldAnimate, isMobile]);
 
   // Sun motes: golden floating light motes
   const sunMotes: SunMote[] = useMemo(() => {
-    if (!isPageVisible || effectType !== 'sunny') return [];
+    if (!shouldAnimate || effectType !== 'sunny') return [];
     return Array.from({ length: 18 }).map((_, i) => ({
       id: i,
       left: 35 + ((i * 4.2) % 62),
@@ -134,8 +159,9 @@ function DynamicBackgroundComponent({ weatherCode, isDay }: DynamicBackgroundPro
       size: 2 + ((i % 3) * 1.8),
       duration: 3.5 + ((i * 2) % 4),
       delay: ((i * 7) % 20) * 0.2,
-    }));
-  }, [effectType, isPageVisible]);
+    }))
+    .filter((_, index) => !isMobile || index % 2 === 0);
+  }, [effectType, shouldAnimate, isMobile]);
 
   const hasClouds = ['partly', 'partly-night', 'cloudy', 'cloudy-night', 'storm', 'drizzle', 'fog'].includes(effectType);
 
@@ -151,6 +177,7 @@ function DynamicBackgroundComponent({ weatherCode, isDay }: DynamicBackgroundPro
       {/* Soft atmospheric vignette - keeps status bar and bottom legible while letting vivid colors radiate */}
       <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-transparent to-black/35 pointer-events-none" />
 
+      {isPageVisible && !paused && <>
       {/* ================= 1. SUNNY ================= */}
       {effectType === 'sunny' && (
         <>
@@ -434,6 +461,7 @@ function DynamicBackgroundComponent({ weatherCode, isDay }: DynamicBackgroundPro
           />
         </>
       )}
+      </>}
     </div>
   );
 }

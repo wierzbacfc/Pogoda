@@ -248,6 +248,9 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
   // Column width broadened to 26px for natural horizontal pacing and breathing room
   const colWidth = 26;
+  // Keep the full curves and scales; mount hourly decorations in buffered blocks.
+  const [renderWindow, setRenderWindow] = useState({ start: 0, end: 96 });
+  const isHourRendered = (index: number) => index >= renderWindow.start && index < renderWindow.end;
 
   // Step for displaying hour labels, degree values, and weather icons (Every 2 hours)
   const hourStep = 2;
@@ -775,6 +778,10 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
     const updateDate = () => {
       frame = 0;
       const left = track.scrollLeft - paddingLeft;
+      const block = 12;
+      const start = Math.max(0, Math.floor(left / (colWidth * block)) * block - block * 2);
+      const end = Math.min(hours.length, Math.ceil((left + width) / (colWidth * block)) * block + block * 2);
+      setRenderWindow(previous => previous.start === start && previous.end === end ? previous : { start, end });
       const currentX = (currentHourArrayIdx + 0.5) * colWidth;
       returnButton.hidden = currentHourArrayIdx < 0 || (currentX >= left && currentX <= left + width);
     };
@@ -1355,6 +1362,82 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
     };
   }, []);
 
+  const availableWidth = typeof window !== 'undefined'
+    ? Math.max(viewportDims.w, viewportDims.h) - 16
+    : 600;
+  const chartWidth = Math.max(hours.length * colWidth, availableWidth);
+
+  const { tempMaxY, tempPoints, isotherms, tempSplineD, tempAreaD, apparentPoints, apparentSplineD, apparentAreaD, clipAboveTempD, clipAboveApparentD, getWindY, windPoints, windSplineD, cloudSplineD, cloudAreaD } = useMemo(() => {
+    // --- SVG Coordinates & Scales ---
+
+    // Chart 1: Temperature & Precipitation (viewBox height: panelHeight)
+    const tempSpan = Math.max(4, stats.maxTemp - stats.minTemp);
+    const tempMaxY = Math.max(85, Math.round(panelHeight * 0.58));
+    const tempAmplitude = Math.max(45, Math.round(panelHeight * 0.36));
+    const getTempY = (t: number) => {
+      return tempMaxY - ((t - stats.minTemp) / tempSpan) * tempAmplitude;
+    };
+
+    const tempPoints = hours.map((h, i) => ({
+      x: i * colWidth + colWidth / 2,
+      y: getTempY(h.temp),
+    }));
+
+    // Discrete horizontal isotherm guide lines
+    const minIso = Math.floor(stats.minTemp);
+    const maxIso = Math.ceil(stats.maxTemp);
+    const spanIso = maxIso - minIso;
+    const stepIso = spanIso > 25 ? 10 : 5;
+    const isotherms: { temp: number; y: number }[] = [];
+    const startIso = Math.ceil(minIso / stepIso) * stepIso;
+    for (let t = startIso; t <= maxIso; t += stepIso) {
+      isotherms.push({ temp: t, y: getTempY(t) });
+    }
+
+    const tempPaths = getGappedChartPaths(tempPoints, index => hours[index].hasTemp, getSvgSpline);
+    const tempSplineD = tempPaths.line;
+    const tempBaseY = panelHeight - 6;
+    const tempAreaD = tempPaths.area(tempBaseY);
+
+    // Apparent temperature curve and ambient background
+    const apparentPoints = hours.map((h, i) => ({
+      x: i * colWidth + colWidth / 2,
+      y: getTempY(h.apparentTemp),
+    }));
+    const apparentPaths = getGappedChartPaths(apparentPoints, index => hours[index].hasApparentTemp, getSvgSpline);
+    const apparentSplineD = apparentPaths.line;
+    const apparentAreaD = apparentPaths.area(tempBaseY);
+
+    // Clip paths to isolate difference regions between actual and apparent temperature
+    const clipAboveTempD = tempPaths.area(0);
+    const clipAboveApparentD = apparentPaths.area(0);
+
+    // Chart 2: Wind, Gusts & Cloud Cover (viewBox height: panelHeight)
+    const windBaseY = panelHeight - 25;
+    const windTopY = 38;
+    const maxWindScale = Math.max(20, Math.round(stats.maxGust * 1.08));
+    const getWindY = (s: number) => {
+      return windBaseY - (s / maxWindScale) * (windBaseY - windTopY);
+    };
+    const windPoints = hours.map((h, i) => ({
+      x: i * colWidth + colWidth / 2,
+      y: getWindY(h.windSpeed),
+    }));
+    const windSplineD = getSvgSpline(windPoints);
+
+    // Cloud Cover Canopy (hanging down from y = 0 to y = 26)
+    const cloudPoints = hours.map((h, i) => ({
+      x: i * colWidth + colWidth / 2,
+      y: (Math.max(0, Math.min(100, h.cloudCover)) / 100) * 26,
+    }));
+    const cloudSplineD = getSvgSpline(cloudPoints);
+    const cloudFirstX = cloudPoints[0]?.x ?? 0;
+    const cloudLastX = cloudPoints[cloudPoints.length - 1]?.x ?? chartWidth;
+    const cloudAreaD = `${cloudSplineD} L ${cloudLastX.toFixed(1)} 0 L ${cloudFirstX.toFixed(1)} 0 Z`;
+
+    return { tempMaxY, tempPoints, isotherms, tempSplineD, tempAreaD, apparentPoints, apparentSplineD, apparentAreaD, clipAboveTempD, clipAboveApparentD, getWindY, windPoints, windSplineD, cloudSplineD, cloudAreaD };
+  }, [hours, panelHeight, stats.minTemp, stats.maxTemp, stats.maxGust, chartWidth]);
+
   if (!weather || hours.length === 0) return null;
 
   // Wide badges and their shadows need more than one 26 px column around a priority label.
@@ -1364,80 +1447,6 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
       Math.abs(index - currentHourArrayIdx) > 1
     );
   const priorityLabelsAreAdjacent = activeHourIdx !== null && Math.abs(activeHourIdx - currentHourArrayIdx) === 1;
-
-  const availableWidth = typeof window !== 'undefined'
-    ? Math.max(viewportDims.w, viewportDims.h) - 16
-    : 600;
-  const chartWidth = Math.max(hours.length * colWidth, availableWidth);
-
-  // --- SVG Coordinates & Scales ---
-
-  // Chart 1: Temperature & Precipitation (viewBox height: panelHeight)
-  const tempSpan = Math.max(4, stats.maxTemp - stats.minTemp);
-  const tempMaxY = Math.max(85, Math.round(panelHeight * 0.58));
-  const tempAmplitude = Math.max(45, Math.round(panelHeight * 0.36));
-  const getTempY = (t: number) => {
-    return tempMaxY - ((t - stats.minTemp) / tempSpan) * tempAmplitude;
-  };
-
-  const tempPoints = hours.map((h, i) => ({
-    x: i * colWidth + colWidth / 2,
-    y: getTempY(h.temp),
-  }));
-
-  // Discrete horizontal isotherm guide lines
-  const minIso = Math.floor(stats.minTemp);
-  const maxIso = Math.ceil(stats.maxTemp);
-  const spanIso = maxIso - minIso;
-  const stepIso = spanIso > 25 ? 10 : 5;
-  const isotherms: { temp: number; y: number }[] = [];
-  const startIso = Math.ceil(minIso / stepIso) * stepIso;
-  for (let t = startIso; t <= maxIso; t += stepIso) {
-    isotherms.push({ temp: t, y: getTempY(t) });
-  }
-
-  const tempPaths = getGappedChartPaths(tempPoints, index => hours[index].hasTemp, getSvgSpline);
-  const tempSplineD = tempPaths.line;
-  const firstX = tempPoints[0]?.x ?? 0;
-  const lastX = tempPoints[tempPoints.length - 1]?.x ?? chartWidth;
-  const tempBaseY = panelHeight - 6;
-  const tempAreaD = tempPaths.area(tempBaseY);
-
-  // Apparent temperature curve and ambient background
-  const apparentPoints = hours.map((h, i) => ({
-    x: i * colWidth + colWidth / 2,
-    y: getTempY(h.apparentTemp),
-  }));
-  const apparentPaths = getGappedChartPaths(apparentPoints, index => hours[index].hasApparentTemp, getSvgSpline);
-  const apparentSplineD = apparentPaths.line;
-  const apparentAreaD = apparentPaths.area(tempBaseY);
-
-  // Clip paths to isolate difference regions between actual and apparent temperature
-  const clipAboveTempD = tempPaths.area(0);
-  const clipAboveApparentD = apparentPaths.area(0);
-
-  // Chart 2: Wind, Gusts & Cloud Cover (viewBox height: panelHeight)
-  const windBaseY = panelHeight - 25;
-  const windTopY = 38;
-  const maxWindScale = Math.max(20, Math.round(stats.maxGust * 1.08));
-  const getWindY = (s: number) => {
-    return windBaseY - (s / maxWindScale) * (windBaseY - windTopY);
-  };
-  const windPoints = hours.map((h, i) => ({
-    x: i * colWidth + colWidth / 2,
-    y: getWindY(h.windSpeed),
-  }));
-  const windSplineD = getSvgSpline(windPoints);
-
-  // Cloud Cover Canopy (hanging down from y = 0 to y = 26)
-  const cloudPoints = hours.map((h, i) => ({
-    x: i * colWidth + colWidth / 2,
-    y: (Math.max(0, Math.min(100, h.cloudCover)) / 100) * 26,
-  }));
-  const cloudSplineD = getSvgSpline(cloudPoints);
-  const cloudFirstX = cloudPoints[0]?.x ?? 0;
-  const cloudLastX = cloudPoints[cloudPoints.length - 1]?.x ?? chartWidth;
-  const cloudAreaD = `${cloudSplineD} L ${cloudLastX.toFixed(1)} 0 L ${cloudFirstX.toFixed(1)} 0 Z`;
 
   // Active hour details
   const activeHour = activeHourIdx !== null ? hours[activeHourIdx] : null;
@@ -1895,6 +1904,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
               style={{ gridTemplateColumns: `repeat(${hours.length}, ${colWidth}px)` }}
             >
               {hours.map((h, i) => {
+                if (!isHourRendered(i)) return null;
                 const isSelected = activeHourIdx === i;
                 const isStep = isStepColumn(h, i);
                 const showLabel = h.isCurrent || isSelected || (isStep && hasLabelRoom(i));
@@ -1903,6 +1913,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                   <div
                     key={h.idx}
                     data-testid={`hour-btn-${i}`}
+                    style={{ gridColumn: i + 1 }}
                     className="flex items-center justify-center h-full relative cursor-pointer"
                     onClick={() => openOrUpdateHud(i)}
                   >
@@ -2138,6 +2149,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                 {/* Subtle Vertical Hour Grid Lines */}
                 {hours.map((h, i) => {
+                  if (!isHourRendered(i)) return null;
                   if (activeHourIdx === i) return null;
                   const x = i * colWidth + colWidth / 2;
                   const isStep = isStepColumn(h, i);
@@ -2157,6 +2169,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                 {/* Day Separator Vertical Dashed Lines */}
                 {hours.map((h, i) => {
+                  if (!isHourRendered(i)) return null;
                   if (!h.isNewDay || i === 0) return null;
                   return (
                     <line
@@ -2303,7 +2316,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                 />
 
                 {/* Full-column interactive hit zones for Chart 1 */}
-                {hours.map((_, idx) => (
+                {hours.map((_, idx) => isHourRendered(idx) && (
                   <rect
                     key={`hit-temp-${idx}`}
                     x={idx * colWidth}
@@ -2318,6 +2331,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                 {/* Temperature Nodes & Degree Values with Tmin/Tmax Extremes & Pulsing 'Teraz' */}
                 {tempPoints.map((p, idx) => {
+                  if (!isHourRendered(idx)) return null;
                   const h = hours[idx];
                   if (!h.hasTemp) return hasLabelRoom(idx) ? <text key={idx} x={p.x} y={tempMaxY} textAnchor="middle" fill="#a1a1aa" fontSize="9">—</text> : null;
                   const appP = apparentPoints[idx];
@@ -2578,6 +2592,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                 })}
 
                 {apparentPoints.map((point, index) => {
+                  if (!isHourRendered(index)) return null;
                   const hour = hours[index];
                   const isSelected = activeHourIdx === index;
                   if (!hour.hasApparentTemp || !hasLabelRoom(index) || (!isSelected && !hour.isCurrent && !isStepColumn(hour, index))) return null;
@@ -2631,6 +2646,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                 {/* Unified Neomorphic Glass Precipitation Capsules */}
                 {hours.map((h, idx) => {
+                  if (!isHourRendered(idx)) return null;
                   const hasAmount = h.precipAmount > 0;
                   const hasProb = h.precipProb !== null && h.precipProb >= 15;
                   const p = tempPoints[idx];
@@ -2887,6 +2903,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                 {/* Subtle Vertical Hour Grid Lines */}
                 {hours.map((h, i) => {
+                  if (!isHourRendered(i)) return null;
                   if (activeHourIdx === i) return null;
                   const x = i * colWidth + colWidth / 2;
                   const isStep = isStepColumn(h, i);
@@ -2906,6 +2923,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                 {/* Day Separator Vertical Dashed Lines */}
                 {hours.map((h, i) => {
+                  if (!isHourRendered(i)) return null;
                   if (!h.isNewDay || i === 0) return null;
                   return (
                     <line
@@ -2961,6 +2979,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                 {/* Weather Condition 3D Icons & Cloud Cover Percentage along top of Chart 2 */}
                 {hours.map((h, i) => {
+                  if (!isHourRendered(i)) return null;
                   const isSelected = activeHourIdx === i;
                   if (!hasLabelRoom(i) || (!isSelected && !h.isCurrent && !isStepColumn(h, i))) return null;
                   const p = windPoints[i];
@@ -3099,7 +3118,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
                 })}
 
                 {/* Full-column interactive hit zones for Chart 2 */}
-                {hours.map((_, idx) => (
+                {hours.map((_, idx) => isHourRendered(idx) && (
                   <rect
                     key={`hit-wind-${idx}`}
                     x={idx * colWidth}
@@ -3114,6 +3133,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                 {/* Wind Gusts: Dynamic Color-Scale Dashes & Values */}
                 {windPoints.map((p, idx) => {
+                  if (!isHourRendered(idx)) return null;
                   const h = hours[idx];
                   const isSelected = activeHourIdx === idx;
                   // Show gust marker for every hour with gust data
@@ -3189,6 +3209,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                 {/* Wind Speed Points & Values */}
                 {windPoints.map((p, idx) => {
+                  if (!isHourRendered(idx)) return null;
                   const h = hours[idx];
                   const isSelected = activeHourIdx === idx;
                   const isCurrent = h.isCurrent;
@@ -3232,6 +3253,7 @@ export function LandscapeChart({ city, weather, onClose, isManualOpen = false, i
 
                 {/* Wind Direction Miniature Arrows along bottom track (y = 92) - displayed on EVERY hour */}
                 {hours.map((h, idx) => {
+                  if (!isHourRendered(idx)) return null;
                   const p = windPoints[idx];
                   const isSelected = activeHourIdx === idx;
 

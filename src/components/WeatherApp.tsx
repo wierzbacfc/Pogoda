@@ -669,7 +669,7 @@ export default function WeatherApp() {
       {/* Mobile-first centered app container tailored for Xiaomi 11 and modern phones */}
       <div className="w-full max-w-[420px] h-full relative flex flex-col justify-between overflow-hidden shadow-2xl">
         {/* Dynamic gradient background */}
-        <DynamicBackground weatherCode={currentWeatherCode} isDay={currentIsDay} />
+        <DynamicBackground weatherCode={currentWeatherCode} isDay={currentIsDay} paused={radarOpen || isLandscapeMounted} />
 
         {/* Pull to refresh spinner indicator */}
         {(pullDistance > 0 || isPullRefreshing) && (
