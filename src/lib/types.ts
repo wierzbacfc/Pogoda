@@ -34,6 +34,7 @@ export interface AirQualityHourly {
 }
 
 export interface AirQualityData {
+  time?: string;
   european_aqi?: number | null;
   pm10?: number | null;
   pm2_5?: number | null;

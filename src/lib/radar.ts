@@ -15,6 +15,39 @@ const FORECAST_MAP_HOST = 'https://weathermaps.weatherapi.com';
 const HOUR_SECONDS = 3600;
 
 export const RADAR_COVERAGE_URL = `${RADAR_HOST}/v2/coverage/0/256/{z}/{x}/{y}/0/0_0.png`;
+export const CLOUD_MAP_URL = 'https://geo.weather.gc.ca/geomet';
+export const CLOUD_LAYER = 'GDPS_15km_TotalCloudCover';
+
+export interface CloudTimeline {
+  times: number[];
+  referenceTime: string;
+}
+
+// Cloud forecasts are hourly. Never substitute a future or unrelated frame
+// for a radar observation, or silently show the server's default time.
+export function cloudTimeForFrame(times: number[], time?: number) {
+  if (time === undefined) return undefined;
+  return times.find(candidate => candidate <= time && time - candidate < HOUR_SECONDS);
+}
+
+export function cloudMapUrl(time: number, referenceTime: string) {
+  const params = new URLSearchParams({ TIME: new Date(time * 1000).toISOString().replace('.000Z', 'Z'), DIM_REFERENCE_TIME: referenceTime });
+  return `${CLOUD_MAP_URL}?${params}`;
+}
+
+export async function fetchCloudTimeline(signal: AbortSignal): Promise<CloudTimeline> {
+  const response = await fetch(`${CLOUD_MAP_URL}?service=WMS&version=1.3.0&request=GetCapabilities&layer=${CLOUD_LAYER}`, { signal });
+  if (!response.ok) throw new Error('Zachmurzenie jest chwilowo niedostępne.');
+  const document = new DOMParser().parseFromString(await response.text(), 'application/xml');
+  const layer = Array.from(document.getElementsByTagNameNS('*', 'Layer')).find(element =>
+    Array.from(element.children).some(child => child.localName === 'Name' && child.textContent === CLOUD_LAYER));
+  const dimensions = Array.from(layer?.children ?? []).filter(child => child.localName === 'Dimension');
+  const values = dimensions.find(child => child.getAttribute('name') === 'time')?.textContent;
+  const referenceTime = dimensions.find(child => child.getAttribute('name') === 'reference_time')?.getAttribute('default');
+  const times = [...new Set((values ?? '').split(',').map(value => Date.parse(value) / 1000).filter(Number.isFinite))].sort((a, b) => a - b);
+  if (!times.length || !referenceTime || !Number.isFinite(Date.parse(referenceTime))) throw new Error('Brak dostępnej prognozy zachmurzenia.');
+  return { times, referenceTime };
+}
 
 export function forecastMapTimes(now = Date.now()) {
   const currentHour = Math.floor(now / 1000 / HOUR_SECONDS) * HOUR_SECONDS;

@@ -118,6 +118,7 @@ export async function fetchAirQuality(lat: number, lon: number): Promise<AirQual
     const data = await res.json();
     if (data && data.current) {
       return {
+        time: data.current.time,
         european_aqi: data.current.european_aqi,
         pm10: data.current.pm10,
         pm2_5: data.current.pm2_5,

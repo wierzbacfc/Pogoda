@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair, Pause, Play, RefreshCw, X } from 'lucide-react';
-import { fetchRadarTimeline, forecastMapTimes, forecastTileUrl, RADAR_COVERAGE_URL, radarTileUrl, type RadarTimeline } from '@/lib/radar';
+import { CLOUD_LAYER, cloudMapUrl, cloudTimeForFrame, fetchCloudTimeline, fetchRadarTimeline, forecastMapTimes, forecastTileUrl, RADAR_COVERAGE_URL, radarTileUrl, type CloudTimeline, type RadarTimeline } from '@/lib/radar';
 import type { City } from '@/lib/types';
 
 type TileStatus = 'loading' | 'ready' | 'error';
@@ -25,10 +25,12 @@ interface RadarMapProps {
   longitude: number;
   mode: MapMode;
   tileUrl?: string;
+  cloudUrl?: string;
   onTileStatus: (status: TileStatus) => void;
+  onCloudStatus: (status: TileStatus) => void;
 }
 
-function RadarMap({ latitude, longitude, mode, tileUrl, onTileStatus }: RadarMapProps) {
+function RadarMap({ latitude, longitude, mode, tileUrl, cloudUrl, onTileStatus, onCloudStatus }: RadarMapProps) {
   const mapNode = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const coverageRef = useRef<L.TileLayer | null>(null);
@@ -80,7 +82,7 @@ function RadarMap({ latitude, longitude, mode, tileUrl, onTileStatus }: RadarMap
       // Białe tło prognozy przepuszcza rysunek mapy.
       className: mode === 'forecast' ? 'mix-blend-multiply' : '',
       opacity: 0.8,
-      zIndex: 3,
+      zIndex: 4,
     });
     let tileFailed = false;
     overlay.on('loading', () => {
@@ -98,12 +100,36 @@ function RadarMap({ latitude, longitude, mode, tileUrl, onTileStatus }: RadarMap
   }, [mode, tileUrl, latitude, longitude, onTileStatus]);
 
   useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !cloudUrl) return;
+    onCloudStatus('loading');
+    const overlay = L.tileLayer.wms(cloudUrl, {
+      ...OVERLAY_OPTIONS,
+      layers: CLOUD_LAYER,
+      styles: 'CLOUD',
+      format: 'image/png',
+      transparent: true,
+      version: '1.3.0',
+      maxNativeZoom: 6,
+      opacity: 0.6,
+      zIndex: 3,
+      className: 'radar-cloud-layer',
+    });
+    let failed = false;
+    overlay.on('loading', () => { failed = false; onCloudStatus('loading'); });
+    overlay.on('tileerror', () => { failed = true; });
+    overlay.on('load', () => onCloudStatus(failed ? 'error' : 'ready'));
+    overlay.addTo(map);
+    return () => { overlay.off(); overlay.remove(); };
+  }, [cloudUrl, latitude, longitude, onCloudStatus]);
+
+  useEffect(() => {
     if (mode === 'forecast') coverageRef.current?.remove();
   }, [mode]);
 
   return (
     <div className="relative isolate flex-1 min-h-0 overflow-hidden bg-zinc-800">
-      <div ref={mapNode} className="radar-leaflet-map absolute inset-0" aria-label={mode === 'forecast' ? 'Mapa prognozy opadów' : 'Mapa radarowa opadów'} />
+      <div ref={mapNode} className="radar-leaflet-map absolute inset-0" aria-label={`${mode === 'forecast' ? 'Mapa prognozy opadów' : 'Mapa radarowa opadów'}${cloudUrl ? ' i prognozy zachmurzenia' : ''}`} />
       <button
         type="button"
         aria-label="Wyśrodkuj mapę na mieście"
@@ -142,6 +168,12 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
   const [tileStatus, setTileStatus] = useState<TileStatus>('loading');
   const [playing, setPlaying] = useState(false);
   const [radarRequest, setRadarRequest] = useState(0);
+  const [showClouds, setShowClouds] = useState(true);
+  const [cloudTimeline, setCloudTimeline] = useState<CloudTimeline | null>(null);
+  const [cloudLoading, setCloudLoading] = useState(true);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<TileStatus>('loading');
+  const [cloudRequest, setCloudRequest] = useState(0);
   const latitude = city.latitude;
   const longitude = city.longitude;
   const hasCoordinates = latitude !== null && longitude !== null && Number.isFinite(latitude) && Number.isFinite(longitude);
@@ -158,6 +190,9 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
   const tileUrl = isForecast
     ? forecastTileUrl(forecastTimes[forecastIndex], forecastStart)
     : !loading && timeline && radarFrame ? radarTileUrl(timeline.host, radarFrame) : undefined;
+  const cloudTime = cloudTimeForFrame(cloudTimeline?.times ?? [], time);
+  const cloudUrl = showClouds && !cloudLoading && !cloudError && cloudTime !== undefined && cloudTimeline
+    ? cloudMapUrl(cloudTime, cloudTimeline.referenceTime) : undefined;
   const timeFormatter = new Intl.DateTimeFormat('pl-PL', {
     day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: timezone,
   });
@@ -196,13 +231,31 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
   }, [radarRequest, hasCoordinates]);
 
   useEffect(() => {
-    if (!playing || loading || tileStatus === 'loading') return;
+    if (!hasCoordinates || !showClouds) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12_000);
+    let disposed = false;
+    setCloudLoading(true);
+    setCloudError(null);
+    fetchCloudTimeline(controller.signal).then(data => {
+      if (!disposed) setCloudTimeline(data);
+    }).catch(() => {
+      if (!disposed) setCloudError('Nie udało się pobrać zachmurzenia. Spróbuj odświeżyć mapę.');
+    }).finally(() => {
+      window.clearTimeout(timeout);
+      if (!disposed) setCloudLoading(false);
+    });
+    return () => { disposed = true; controller.abort(); window.clearTimeout(timeout); };
+  }, [hasCoordinates, showClouds, cloudRequest]);
+
+  useEffect(() => {
+    if (!playing || loading || tileStatus === 'loading' || (showClouds && cloudLoading) || (cloudUrl && cloudStatus === 'loading')) return;
     const timer = window.setTimeout(() => {
-      if (frameIndex >= lastIndex || tileStatus === 'error') setPlaying(false);
+      if (frameIndex >= lastIndex || tileStatus === 'error' || (cloudUrl && cloudStatus === 'error')) setPlaying(false);
       else setFrameIndex(frameIndex + 1);
     }, 950);
     return () => window.clearTimeout(timer);
-  }, [playing, loading, frameIndex, lastIndex, setFrameIndex, tileStatus]);
+  }, [playing, loading, frameIndex, lastIndex, setFrameIndex, tileStatus, showClouds, cloudLoading, cloudUrl, cloudStatus]);
 
   function selectMode(nextMode: MapMode) {
     if (nextMode === mode) return;
@@ -213,6 +266,7 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
 
   function refreshMap() {
     setPlaying(false);
+    setCloudRequest(id => id + 1);
     if (isForecast) {
       setForecastStart(Date.now());
       setForecastIndex(0);
@@ -235,12 +289,12 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
       aria-labelledby="radar-title"
       onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
-      className="fixed m-auto w-[94vw] max-w-[650px] rounded-[26px] border border-white/20 bg-zinc-950 p-0 text-white shadow-2xl backdrop:bg-black/75"
+      className="fixed m-auto w-[94vw] max-w-[650px] max-h-[96dvh] overflow-hidden rounded-[26px] border border-white/20 bg-zinc-950 p-0 text-white shadow-2xl backdrop:bg-black/75"
     >
-      <div className="flex h-[84dvh] max-h-[700px] min-h-0 flex-col">
+      <div className="radar-modal-content flex h-[84dvh] max-h-[700px] min-h-0 flex-col">
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
           <div className="min-w-0">
-            <h2 id="radar-title" className="text-base font-bold">Mapa opadów</h2>
+            <h2 id="radar-title" className="text-base font-bold">Opady i chmury</h2>
             <p className="truncate text-xs text-zinc-300">{cityName}</p>
           </div>
           <div className="flex gap-2">
@@ -265,11 +319,31 @@ export default function RadarModal({ city, timezone, onClose }: RadarModalProps)
             longitude={longitude}
             mode={mode}
             tileUrl={tileUrl}
+            cloudUrl={cloudUrl}
             onTileStatus={setTileStatus}
+            onCloudStatus={setCloudStatus}
           />
         )}
 
         <footer className="shrink-0 space-y-2 border-t border-white/10 px-4 py-3">
+          {hasCoordinates && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <button type="button" aria-pressed={showClouds} onClick={() => { setPlaying(false); setShowClouds(value => !value); }} className="rounded-lg border border-white/15 px-3 py-1.5 font-semibold text-zinc-300 aria-pressed:bg-slate-300/20 aria-pressed:text-white focus-visible:outline-2 focus-visible:outline-sky-400">
+                Chmury {showClouds ? '✓' : ''}
+              </button>
+              <span role="img" aria-label="Zachmurzenie: od ciemnego 0% do jasnego 100%" className="flex items-center gap-1 text-[10px] text-zinc-300">
+                0% <span className="h-2 w-16 rounded-full border border-white/20 bg-gradient-to-r from-zinc-900 to-white" /> 100%
+              </span>
+            </div>
+          )}
+          {showClouds && hasCoordinates && (
+            <p role="status" className="text-[11px] text-zinc-300">
+              {cloudLoading ? 'Pobieranie zachmurzenia…' : cloudError ? cloudError
+                : cloudTime === undefined ? 'Brak prognozy chmur dla tej godziny.'
+                : cloudStatus === 'error' ? 'Nie udało się wczytać mapy zachmurzenia.'
+                : <>Chmury · prognoza {timeFormatter.format(cloudTime * 1000)}{cloudStatus === 'loading' ? ' · wczytywanie…' : ''} · <a href="https://eccc-msc.github.io/open-data/msc-data/nwp_gdps/readme_gdps-geomet_en/" target="_blank" rel="noreferrer" className="underline">ECCC / GDPS</a></>}
+            </p>
+          )}
           {hasCoordinates && (
             <div role="group" aria-label="Rodzaj mapy opadów" className="flex gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
               {(['forecast', 'radar'] as const).map(option => (

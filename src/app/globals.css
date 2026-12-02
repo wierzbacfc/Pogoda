@@ -384,3 +384,26 @@ div[data-next-dev-tools] {
   opacity: 0.4 !important;
   color: #a1a1aa !important;
 }
+
+@media (max-height: 500px) and (min-width: 600px) {
+  .radar-modal-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 270px;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 94dvh;
+    max-height: none;
+  }
+
+  .radar-modal-content > header {
+    grid-column: 1 / -1;
+    padding: 6px 12px;
+  }
+
+  .radar-modal-content > footer {
+    min-height: 0;
+    overflow-y: auto;
+    border-top: 0;
+    border-left: 1px solid rgb(255 255 255 / 0.1);
+    padding: 8px 12px;
+  }
+}

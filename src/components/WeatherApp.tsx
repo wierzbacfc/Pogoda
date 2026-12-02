@@ -124,7 +124,7 @@ export default function WeatherApp() {
     prevIsLandscapeRef.current = isLandscape;
   }, [isLandscape]);
 
-  const showLandscapeChart = manualLandscapeOpen || (isLandscape && !hideLandscapeChart);
+  const showLandscapeChart = !radarOpen && (manualLandscapeOpen || (isLandscape && !hideLandscapeChart));
 
   // Smooth mounting & dissolving transition for LandscapeChart (eliminates visual snapping during rotation)
   const [isLandscapeMounted, setIsLandscapeMounted] = useState(false);

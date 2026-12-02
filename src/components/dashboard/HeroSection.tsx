@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { City, HourlyData, DailyData, AirQualityData } from '@/lib/types';
-import { formatTemp, formatAirQualityValue, formatPrecipitationProbability, getWeatherStoryline, getWindDirectionDetails, getAqiStatus, getWindColorTheme, getLocationSourceLabel, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
+import { formatTemp, formatPrecipitationProbability, getWeatherStoryline, getWindDirectionDetails, getAqiStatus, getWindColorTheme, getLocationSourceLabel, scrollElementIntoViewAboveToolbar } from '@/lib/utils';
 import { getWeatherInfo } from '@/lib/weather-codes';
 import { WeatherIcon } from '@/components/ui/WeatherIcon';
 import {
@@ -10,10 +10,8 @@ import {
   Navigation2,
   ArrowUp,
   ArrowDown,
-  Wind,
   Sparkles,
   RefreshCw,
-  Activity,
   ChevronDown,
   X,
   Bike,
@@ -23,6 +21,8 @@ import {
   Clock,
   WifiOff,
 } from 'lucide-react';
+import { getSummaryForecast, validMetric } from '@/lib/summary-forecast';
+import { WindAirDetails, metricText } from './WindAirDetails';
 import { DEFAULT_COMMUTE_HOURS, getCommuteAnalysis, type CommuteHours } from '@/lib/cycling';
 
 interface HeroSectionProps {
@@ -41,33 +41,20 @@ interface HeroSectionProps {
   onOpenCommuteHours?: () => void;
 }
 
-function WeatherSummaryTile({
-  label, children, expanded, onToggle, activeBorder,
-}: {
-  label: string;
-  children: React.ReactNode;
-  expanded: boolean;
-  onToggle: () => void;
-  activeBorder: string;
+function WeatherSummaryTile({ label, value, children, expanded, onToggle, activeBorder, activeColor, kind }: {
+  label: string; value: React.ReactNode; children: React.ReactNode; expanded: boolean;
+  onToggle: () => void; activeBorder: string; activeColor?: string; kind: 'wind' | 'aqi';
 }) {
   return (
-    <button
-      type="button"
-      aria-expanded={expanded}
-      onClick={onToggle}
-      className={`grid min-h-[60px] min-w-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_1fr] content-start items-center gap-y-1 rounded-2xl border bg-white/[0.04] px-2.5 py-2 text-left transition-colors max-[380px]:px-2 ${
-        expanded ? activeBorder : 'border-white/10 hover:border-white/20'
-      }`}
-    >
-      <span className="text-[11px] font-bold leading-4 text-zinc-200">{label}</span>
-      <ChevronDown
-        size={12}
-        aria-hidden="true"
-        className={`text-zinc-400 ${expanded ? 'rotate-180' : ''}`}
-      />
-      <span className="col-span-2 flex min-h-5 min-w-0 items-center gap-1.5 text-sm font-bold leading-4">
-        {children}
+    <button type="button" data-summary-tile={kind} aria-expanded={expanded} onClick={onToggle}
+      style={expanded && activeColor ? { borderColor: activeColor } : undefined}
+      className={`flex h-12 min-w-0 cursor-pointer flex-col justify-center gap-0.5 rounded-2xl border bg-white/[0.04] px-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-sky-300 ${expanded ? activeBorder : 'border-white/10 hover:border-white/20'}`}>
+      <span className="flex w-full min-w-0 items-center justify-between gap-1">
+        <span className="text-[10px] font-semibold text-zinc-300">{label}</span>
+        <span className="ml-auto flex items-baseline gap-0.5 text-lg leading-5 font-bold tabular-nums text-zinc-100">{value}</span>
+        <ChevronDown size={10} aria-hidden="true" className={`shrink-0 text-zinc-400 ${expanded ? 'rotate-180' : ''}`} />
       </span>
+      <span className="block w-full truncate text-[10px] leading-3 text-zinc-300">{children}</span>
     </button>
   );
 }
@@ -89,6 +76,7 @@ function HeroSectionComponent({
 }: HeroSectionProps) {
   const [expandedCard, setExpandedCard] = useState<'wind' | 'aqi' | 'bike' | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
+  const summaryTilesRef = useRef<HTMLDivElement | null>(null);
 
   // Auto-scroll speech bubble into view
   useEffect(() => {
@@ -142,91 +130,15 @@ function HeroSectionComponent({
     return 'bg-blue-500/10 border-blue-400/15 text-blue-200/90 [&>svg]:text-blue-400';
   })();
 
-// Wind metrics & 12h forecast
-  const windSpeed = hourlyData.windspeed_10m[currentIdx] || 0;
-  const windDir = hourlyData.winddirection_10m[currentIdx] || 0;
-  const forecastGust = hourlyData.windgusts_10m?.[currentIdx];
-  const windGusts = Math.round(forecastGust ?? windSpeed * 1.35);
-  const windDirDetails = getWindDirectionDetails(windDir);
-  const windTheme = getWindColorTheme(windSpeed, windGusts);
-  const windArrowRotation = (windDir + 180) % 360;
-
-  // 12-hour Wind and Gusts forecast
-  const next12Wind = (() => {
-    return Array.from({ length: 12 }).map((_, i) => {
-      const idx = currentIdx + i;
-      const speed = Math.round(hourlyData.windspeed_10m[idx] || 0);
-      const gusts = Math.round(hourlyData.windgusts_10m?.[idx] || speed * 1.3);
-      let hourLabel = `+${i}`;
-      if (i === 0) {
-        hourLabel = 'Ter';
-      } else if (hourlyData.time?.[idx]) {
-        const raw = hourlyData.time[idx];
-        hourLabel = raw.length >= 13 ? raw.slice(11, 13) : `+${i}`;
-      }
-      return { speed, gusts, hour: hourLabel };
-    });
-  })();
-
-  const max12hGust = Math.max(...next12Wind.map(w => w.gusts));
-  const windTrend = next12Wind[11].speed > windSpeed + 3
-    ? { label: '↗ Wzrost siły', color: 'text-amber-400' }
-    : next12Wind[11].speed < windSpeed - 3
-    ? { label: '↘ Słabnący', color: 'text-emerald-400' }
-    : { label: '→ Stabilny', color: 'text-cyan-400' };
-
-  // Outdoor activity & wind chill comfort advice
-  const windAdvice = (() => {
-    if (windGusts >= 50) {
-      return {
-        title: 'Bardzo porywisty i silny wiatr',
-        badge: 'Ostrzeżenie',
-        badgeColor: 'bg-rose-500/20 text-rose-300 border-rose-400/30',
-        desc: 'Silne podmuchy mogą utrudniać marsz i łamać gałęzie. Niezalecana jazda na rowerze ani aktywności na otwartej przestrzeni.',
-      };
-    }
-    if (windGusts >= 30 || windSpeed >= 20) {
-      return {
-        title: 'Odczuwalny wyraźny opór wiatru',
-        badge: 'Umiarkowane',
-        badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-400/30',
-        desc: 'Wiatr zauważalnie obniża temperaturę odczuwalną. Utrudniona jazda pod wiatr na rowerze. Zabezpiecz luźne przedmioty na zewnątrz.',
-      };
-    }
-    if (windSpeed >= 12) {
-      return {
-        title: 'Umiarkowany, rześki wiatr',
-        badge: 'Dobre warunki',
-        badgeColor: 'bg-teal-500/20 text-teal-300 border-teal-400/30',
-        desc: 'Przyjemny powiew sprzyjający wietrzeniu mieszkań. Dobre warunki do biegania i spacerów, lekki opór podczas jazdy na rowerze.',
-      };
-    }
-    return {
-      title: 'Spokojna, łagodna aura',
-      badge: 'Idealne warunki',
-      badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30',
-      desc: 'Wiatr niemal niewyczuwalny. Doskonałe warunki do wszelkich aktywności na świeżym powietrzu, spacerów i treningów.',
-    };
-  })();
-
-  // Air Quality metrics & 12h forecast
-  const aqiValue = airQuality?.european_aqi ?? null;
+  const summary = getSummaryForecast(hourlyData, currentIdx, airQuality);
+  const windSpeed = summary.hours[0]?.speed ?? null;
+  const windGusts = summary.hours[0]?.gusts ?? null;
+  const windDir = validMetric(hourlyData.winddirection_10m[currentIdx]);
+  const windDirDetails = windDir === null ? null : getWindDirectionDetails(windDir);
+  const windTheme = getWindColorTheme(windSpeed ?? 0, windGusts ?? 0);
+  const windArrowRotation = ((windDir ?? 0) + 180) % 360;
+  const aqiValue = summary.currentAir.value;
   const aqiStatus = getAqiStatus(aqiValue);
-
-  const aqiForecast = airQuality?.hourly;
-  const currentHour = hourlyData.time[currentIdx];
-  const aqiByTime = new Map(aqiForecast?.time?.map((time, index) => [time, aqiForecast.european_aqi?.[index]]));
-  const next12Aqi = hourlyData.time.slice(currentIdx, currentIdx + 12).map(time => ({
-    value: aqiByTime.get(time) ?? null,
-    hour: time === currentHour ? 'Ter' : time.slice(11, 13),
-  }));
-  const hasAqiForecast = next12Aqi.some(item => item.value !== null);
-  const firstAqi = next12Aqi[0]?.value;
-  const lastAqi = next12Aqi.at(-1)?.value;
-  const aqiTrend = next12Aqi.length < 2 || firstAqi == null || lastAqi == null ? null
-    : lastAqi <= firstAqi - 3 ? { label: '↘ Poprawa', color: 'text-emerald-400' }
-    : lastAqi >= firstAqi + 3 ? { label: '↗ Pogorszenie', color: 'text-amber-400' }
-    : { label: '→ Stabilna', color: 'text-cyan-400' };
 
   const commuteAnalysis = getCommuteAnalysis(hourlyData, currentIdx, airQuality, commuteHours);
 
@@ -393,255 +305,27 @@ function HeroSectionComponent({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <WeatherSummaryTile
-          label="Wiatr"
-          expanded={expandedCard === 'wind'}
-          onToggle={() => setExpandedCard(prev => prev === 'wind' ? null : 'wind')}
-          activeBorder={windTheme.borderGlow}
-        >
-          <Navigation2
-            size={19}
-            strokeWidth={1.6}
-            aria-hidden="true"
-            className={`shrink-0 fill-current ${windTheme.textColor}`}
-            style={{ transform: `rotate(${windArrowRotation}deg)` }}
-          />
-          <span className="flex min-w-0 flex-wrap items-baseline gap-x-1">
-            <span className="whitespace-nowrap">
-              {Math.round(windSpeed)} <span className="text-[11px] font-medium">km/h</span>
-            </span>
-            <span className={`whitespace-nowrap text-[11px] font-medium ${windTheme.textColor}`}>{windDirDetails.code}</span>
-          </span>
+      <div ref={summaryTilesRef} className="grid grid-cols-2 gap-2">
+        <WeatherSummaryTile label="Wiatr" kind="wind" expanded={expandedCard === 'wind'}
+          onToggle={() => setExpandedCard(prev => prev === 'wind' ? null : 'wind')} activeBorder={windTheme.borderGlow}
+          value={<>{windDir !== null && <Navigation2 size={12} aria-hidden="true" className={`self-center fill-current ${windTheme.textColor}`} style={{ transform: `rotate(${windArrowRotation}deg)` }} />}{metricText(windSpeed)}<small className="text-[9px] font-normal text-zinc-400">km/h</small></>}>
+          Porywy <strong className="font-semibold text-blue-200">{metricText(windGusts)}</strong> km/h · {windDirDetails?.code ?? '—'}
         </WeatherSummaryTile>
-        <WeatherSummaryTile
-          label="Powietrze"
-          expanded={expandedCard === 'aqi'}
-          onToggle={() => setExpandedCard(prev => prev === 'aqi' ? null : 'aqi')}
-          activeBorder="border-emerald-400/60"
-        >
-          <span
-            aria-hidden="true"
-            className={`mx-0.5 size-[7px] shrink-0 rounded-full ${aqiValue === null ? 'border border-current' : 'bg-current'}`}
-            style={{ color: aqiStatus.color }}
-          />
-          <span>{aqiStatus.label}</span>
+        <WeatherSummaryTile label="Powietrze" kind="aqi" expanded={expandedCard === 'aqi'}
+          onToggle={() => setExpandedCard(prev => prev === 'aqi' ? null : 'aqi')} activeBorder="border-white/30" activeColor={aqiStatus.color}
+          value={<span style={{ color: aqiStatus.color }}>{metricText(aqiValue)}</span>}>
+          <span style={{ color: aqiStatus.color }}>{aqiStatus.label}</span><span className="text-zinc-400"> · EU AQI</span>
         </WeatherSummaryTile>
       </div>
 
-      {/* Expanded Speech Bubble for Wind and AQI */}
       {(expandedCard === 'wind' || expandedCard === 'aqi') && (
-        <div
-          ref={bubbleRef}
-          className="relative mt-1 animate-in fade-in zoom-in-95 slide-in-from-top-2 transition-all duration-200"
-        >
-          {/* Pointer triangle */}
-          <div
-            className="absolute -top-2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-b-[8px] border-b-white/25 z-20"
-            style={{ left: expandedCard === 'wind' ? '25%' : '75%', transform: 'translateX(-50%)' }}
-          />
-          <div
-            className="absolute -top-[6.5px] w-0 h-0 border-l-[7px] border-l-transparent border-r-[7px] border-r-transparent border-b-[7px] border-b-zinc-900/95 z-20"
-            style={{ left: expandedCard === 'wind' ? '25%' : '75%', transform: 'translateX(-50%)' }}
-          />
-
-          <div className="rounded-2xl bg-zinc-950/90 backdrop-blur-2xl border border-white/20 p-4 shadow-[0_16px_40px_rgba(0,0,0,0.7)] flex flex-col gap-3">
-            {/* Header */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                {expandedCard === 'wind' ? (
-                  <Wind size={15} className={windTheme.textColor} />
-                ) : (
-                  <Activity size={15} className="text-emerald-400" />
-                )}
-                <h4 className="text-xs font-bold text-white tracking-tight truncate">
-                  {expandedCard === 'wind' ? 'Wiatr i porywy' : 'Jakość powietrza'}
-                </h4>
-                <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
-                  expandedCard === 'wind'
-                    ? `${windTheme.badgeBg} ${windTheme.badgeBorder} ${windTheme.textColor}`
-                    : 'bg-white/10 text-zinc-300 border-white/10'
-                }`}>
-                  {expandedCard === 'wind' ? `${Math.round(windSpeed)} km/h • ${windTheme.levelLabel}` : aqiValue === null ? aqiStatus.label : `AQI ${Math.round(aqiValue)} • ${aqiStatus.label}`}
-                </span>
-              </div>
-              <button
-                onClick={() => setExpandedCard(null)}
-                className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 active:scale-90 flex items-center justify-center text-zinc-400 hover:text-white transition-all cursor-pointer"
-                aria-label="Zamknij"
-              >
-                <X size={13} />
-              </button>
-            </div>
-
-            {expandedCard === 'wind' ? (
-              <div className="flex flex-col gap-3">
-                {/* 3 Stats Grid */}
-                <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/5 flex flex-col">
-                    <span className="text-[10px] text-zinc-400 uppercase font-bold">Prędkość</span>
-                    <span className="text-sm font-bold text-white mt-0.5">{Math.round(windSpeed)} km/h</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/5 flex flex-col">
-                    <span className="text-[10px] text-zinc-400 uppercase font-bold">Maks. porywy</span>
-                    <span className={`text-sm font-bold mt-0.5 ${windGusts > windSpeed ? windTheme.textColor : 'text-zinc-300'}`}>
-                      {windGusts} km/h
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/5 flex flex-col">
-                    <span className="text-[10px] text-zinc-400 uppercase font-bold">Kierunek</span>
-                    <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                      <Navigation2
-                        size={12}
-                        style={{ transform: `rotate(${windArrowRotation}deg)` }}
-                        className={`fill-current ${windTheme.textColor} shrink-0`}
-                      />
-                      <span className="text-sm font-bold text-white truncate">
-                        {windDirDetails.code}
-                      </span>
-                      <span className="text-[10px] text-zinc-400 font-mono">
-                        {windDir}°
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 12-hour Wind & Gusts Forecast Chart */}
-                <div className="p-3 rounded-xl bg-white/[0.04] border border-white/5 flex flex-col gap-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-white">Prognoza wiatru i porywów na 12h</span>
-                    <span className={`font-bold text-xs ${windTrend.color}`}>{windTrend.label}</span>
-                  </div>
-
-                  {/* 12-column chart with speed bars and gust indicators */}
-                  <div className="grid grid-cols-12 gap-1 items-end h-16 w-full pt-4 pb-1">
-                    {next12Wind.map((item, idx) => {
-                      const maxChartVal = Math.max(35, max12hGust);
-                      const barH = Math.max(16, Math.min(90, (item.speed / maxChartVal) * 100));
-
-                      return (
-                        <div key={idx} className="flex flex-col items-center h-full justify-end relative group">
-                          {/* Gust peak value */}
-                          <span className="text-[8px] text-cyan-300 font-mono font-semibold mb-0.5 leading-none">
-                            {item.gusts}
-                          </span>
-                          {/* Gust marker line */}
-                          <div
-                            className="w-full h-0.5 bg-cyan-300 rounded-full mb-0.5 shadow-[0_0_4px_rgba(34,211,238,0.8)]"
-                          />
-                          {/* Wind speed bar */}
-                          <div
-                            className="w-full rounded-t-sm bg-gradient-to-t from-blue-600 to-blue-400 transition-all shadow-sm"
-                            style={{ height: `${barH}%`, opacity: idx === 0 ? 1 : 0.85 }}
-                            title={`${item.hour}: Wiatr ${item.speed} km/h, porywy ${item.gusts} km/h`}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Hours row */}
-                  <div className="grid grid-cols-12 gap-1 text-[8px] text-zinc-500 font-mono text-center border-t border-white/5 pt-1">
-                    {next12Wind.map((item, idx) => (
-                      <span key={idx} className="leading-none">
-                        {item.hour}
-                      </span>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center justify-between text-[9px] text-zinc-400 pt-0.5">
-                    <span className="flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-xs bg-blue-500 inline-block" /> Wiatr [km/h]
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <span className="w-2 h-0.5 bg-cyan-300 inline-block" /> Porywy
-                    </span>
-                  </div>
-                </div>
-
-                {/* Practical Outdoor / Wind Chill advice */}
-                <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-400/20 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-blue-200">{windAdvice.title}</span>
-                    <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${windAdvice.badgeColor}`}>
-                      {windAdvice.badge}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    {windAdvice.desc}
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-3">
-                {/* 12h Detailed Micro-bars Chart */}
-                <div className="p-3 rounded-xl bg-white/[0.04] border border-white/5 flex flex-col gap-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-white">Prognoza indeksu AQI na 12 godzin</span>
-                    {aqiTrend && <span className={`font-bold text-xs ${aqiTrend.color}`}>{aqiTrend.label}</span>}
-                  </div>
-
-                  {hasAqiForecast ? (
-                    <>
-                      {/* 12-bar chart with values and hours */}
-                      <div className="grid grid-cols-12 gap-1 items-end h-16 w-full pt-4 pb-1">
-                        {next12Aqi.map((item, idx) => {
-                          if (item.value === null) {
-                            return <span key={idx} className="text-center text-[9px] text-zinc-400" title="Brak prognozy AQI">—</span>;
-                          }
-                          const barH = Math.max(25, Math.min(100, (item.value / 80) * 100));
-                          const barColor = item.value <= 20
-                            ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.4)]'
-                            : item.value <= 40
-                            ? 'bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.4)]'
-                            : item.value <= 60
-                            ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.4)]'
-                            : 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.4)]';
-
-                          return (
-                            <div key={idx} className="flex flex-col items-center h-full justify-end group">
-                              <span className="text-[9px] text-zinc-400 font-mono mb-1 leading-none">{Math.round(item.value)}</span>
-                              <div
-                                className={`w-full rounded-t-sm transition-all ${barColor}`}
-                                style={{ height: `${barH}%`, opacity: idx === 0 ? 1 : 0.85 }}
-                              />
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* Hours row */}
-                      <div className="grid grid-cols-12 gap-1 text-[8px] text-zinc-500 font-mono text-center border-t border-white/5 pt-1">
-                        {next12Aqi.map((item, idx) => (
-                          <span key={idx} className="leading-none">
-                            {item.hour}
-                          </span>
-                        ))}
-                      </div>
-                    </>
-                  ) : (
-                    <p className="text-xs text-zinc-400">Brak prognozy AQI</p>
-                  )}
-                </div>
-
-                {/* Pollutants + Health Advice */}
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/5 flex flex-col">
-                    <span className="text-[10px] text-zinc-400 uppercase font-bold">Pył PM2.5</span>
-                    <span className="text-sm font-bold text-white mt-0.5">{formatAirQualityValue(airQuality?.pm2_5, 'µg/m³')}</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/5 flex flex-col">
-                    <span className="text-[10px] text-zinc-400 uppercase font-bold">Pył PM10</span>
-                    <span className="text-sm font-bold text-white mt-0.5">{formatAirQualityValue(airQuality?.pm10, 'µg/m³')}</span>
-                  </div>
-                </div>
-
-                <p className="text-xs text-zinc-300 bg-emerald-500/10 border border-emerald-400/20 rounded-xl p-2.5 leading-relaxed">
-                  {aqiStatus.advice}
-                </p>
-              </div>
-            )}
-          </div>
+        <div ref={bubbleRef} className="relative mt-1">
+          <WindAirDetails key={expandedCard} kind={expandedCard} hours={summary.hours} currentAir={summary.currentAir} direction={windDir}
+            onClose={() => {
+              const kind = expandedCard;
+              setExpandedCard(null);
+              requestAnimationFrame(() => summaryTilesRef.current?.querySelector<HTMLButtonElement>(`[data-summary-tile="${kind}"]`)?.focus());
+            }} />
         </div>
       )}
 

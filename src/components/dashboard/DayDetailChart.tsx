@@ -570,10 +570,10 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
   const chartWidth = hours.length * colWidth;
   const tempSvgHeight = 60;
 
-  // Temperature scale mapping: maps between Y=14 (maxTemp) and Y=44 (minTemp)
+  // Leave room above the warmest point for full-height temperature labels.
   const tempSpan = Math.max(3, stats.maxTemp - stats.minTemp);
   const getTempY = (t: number) => {
-    return 44 - ((t - stats.minTemp) / tempSpan) * 30;
+    return 50 - ((t - stats.minTemp) / tempSpan) * 30;
   };
 
   // Cloud cover ceiling scale mapping:
@@ -609,7 +609,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
   const maxTempIdx = hours.findIndex(h => h.hasTemp && h.temp === stats.maxTemp);
   const minTempIdx = hours.findIndex(h => h.hasTemp && h.temp === stats.minTemp);
   const maxRainCap = Math.max(1.5, Math.ceil(stats.maxRain * 1.25 * 10) / 10);
-  const strongestWindIndex = hours.findIndex(hour => hour.windSpeed === stats.maxWind);
+  const needsRainBars = hours.some(h => !h.hasPrecipAmount || h.precipAmount > 0 || h.precipProb === null || h.precipProb >= 20);
 
   return (
     <div
@@ -618,7 +618,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
       className="relative my-1.5 -mx-2 sm:-mx-3 p-2 rounded-2xl bg-zinc-900/55 border border-white/10 backdrop-blur-2xl shadow-xl flex flex-col gap-1.5 overflow-visible"
     >
       {/* Header: Title, Range & Clean Visual Legend */}
-      <div className="flex items-center justify-between px-1.5 pb-1 border-b border-white/10">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1.5 pb-1 border-b border-white/10">
         <div className="flex items-center gap-1.5">
           <span className="text-[10px] font-bold text-white tracking-wider uppercase whitespace-nowrap">
             Przebieg doby
@@ -629,22 +629,22 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
         </div>
 
         {/* Unified Legend for all 4 parameters */}
-        <div className="flex items-center gap-2 text-[8px] font-medium text-zinc-400 whitespace-nowrap">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[9px] font-medium text-zinc-400">
           <span className="flex items-center gap-0.5">
             <span className="w-1.5 h-0.5 rounded-full bg-amber-400" />
-            <span className="text-zinc-300">Temp</span>
+            <span className="text-zinc-300">°C</span>
           </span>
           <span className="flex items-center gap-0.5">
             <span className="w-1.5 h-0.5 rounded-xs bg-slate-300/40 border-t border-slate-300/80" />
-            <span className="text-slate-300">Chmury</span>
+            <span className="text-slate-300">Chmury %</span>
           </span>
           <span className="flex items-center gap-0.5">
             <span className="w-1.5 h-1.5 rounded-xs bg-cyan-400" />
-            <span className="text-cyan-300">Opady</span>
+            <span className="text-cyan-300">mm / %</span>
           </span>
           <span className="flex items-center gap-0.5 pr-1">
             <span className="text-emerald-400 font-bold leading-none">↗</span>
-            <span className="text-emerald-300">Wiatr</span>
+            <span className="text-emerald-300">km/h</span>
           </span>
         </div>
       </div>
@@ -793,8 +793,6 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
             {hours.map((h, idx) => {
               const isCurrent = isToday && h.idx === currentIdx;
               const isScrubActive = activeHourIdx === idx;
-              const isEvenHour = h.hourNum % 2 === 0;
-              const shouldShowLabel = isCurrent || isScrubActive || isEvenHour;
 
               return (
                 <button
@@ -818,9 +816,8 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                       : 'bg-zinc-950/40 border-b border-white/[0.04] hover:bg-zinc-900/50'
                   }`}
                 >
-                  {shouldShowLabel ? (
                     <span
-                      className={`text-[9px] tabular-nums font-mono leading-tight ${
+                      className={`text-[10px] tabular-nums font-mono leading-tight ${
                         isScrubActive
                           ? 'text-cyan-100 font-black'
                           : isCurrent
@@ -832,11 +829,6 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                     >
                       {isCurrent ? 'Teraz' : h.hourNum.toString().padStart(2, '0')}
                     </span>
-                  ) : (
-                    <span className="text-[9px] text-zinc-600 font-bold leading-tight select-none">
-                      ·
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -1009,17 +1001,17 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                         stroke="#09090b"
                         strokeWidth="1"
                       />
-                      {(isPeak || isLow || isScrubActive) && <text
+                      <text
                         x={p.x}
-                        y={p.y - 5.5}
-                        fill="#ffffff"
-                        fontSize="8.5"
+                        y={p.y - 6}
+                        fill={isScrubActive ? '#a5f3fc' : isCurrent ? '#bfdbfe' : '#ffffff'}
+                        fontSize="11"
                         fontWeight={isPeak || isCurrent || isScrubActive ? "bold" : "600"}
                         textAnchor="middle"
-                        className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+                        className="font-mono tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
                       >
                         {hours[idx].temp}°
-                      </text>}
+                      </text>
                     </g>
                   );
                 })}
@@ -1043,7 +1035,7 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
           <div className="rounded-xl bg-zinc-900/40 border border-white/5 py-1 flex flex-col gap-0.5">
             {/* Dynamic Width Rain Bars: Height = [mm], Width = [%] */}
             <div
-              className="grid items-end h-9.5"
+              className={`grid items-end ${needsRainBars ? 'h-9.5' : 'h-4'}`}
               style={{ gridTemplateColumns: `repeat(${hours.length}, ${colWidth}px)` }}
             >
               {hours.map((h, idx) => {
@@ -1062,22 +1054,24 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                       <span className="text-[8px] text-zinc-300" title="Brak danych o ilości opadów">—</span>
                     ) : hasAmount ? (
                       <>
-                        <span className="text-[7.5px] tabular-nums font-extrabold text-cyan-300 drop-shadow-[0_0_3px_rgba(34,211,238,0.7)] leading-none mb-0.5">
+                        <span className="text-[9px] tabular-nums font-extrabold text-cyan-300 drop-shadow-[0_0_3px_rgba(34,211,238,0.7)] leading-none mb-0.5">
                           {h.precipAmount.toFixed(1)}
                         </span>
                         <div
                           className="rounded-t-sm bg-gradient-to-t from-blue-600 to-cyan-400 border-t border-x border-cyan-300/50 shadow-[0_0_5px_rgba(34,211,238,0.3)] transition-all"
                           style={{ height: `${barHeight}px`, width: `${barWidth}px` }}
                         />
-                        <span className="text-[6.5px] text-cyan-200 font-semibold leading-none mt-0.5">
+                        <span className="text-[8px] text-cyan-200 font-semibold leading-none mt-0.5">
                           {formatPrecipitationProbability(h.precipProb)}
                         </span>
                       </>
                     ) : h.precipProb === null || h.precipProb >= 20 ? (
-                      <span className="text-[6.5px] text-cyan-400/60 leading-none mb-0.5">
+                      <span className="text-[8px] text-cyan-300 leading-none mb-0.5">
                         {formatPrecipitationProbability(h.precipProb)}
                       </span>
-                    ) : null}
+                    ) : (
+                      <span className="text-[8px] text-zinc-400 tabular-nums leading-none mb-0.5">0</span>
+                    )}
                   </div>
                 );
               })}
@@ -1121,12 +1115,12 @@ export function DayDetailChart({ dateStr, isToday, currentIdx, hourlyData }: Day
                         className="shrink-0 transition-transform"
                         strokeWidth={3}
                       />
-                      {(isScrubActive || idx === strongestWindIndex) && <span
+                      <span
                         style={{ color: windColor }}
-                        className="text-[8.5px] font-mono tabular-nums font-extrabold leading-none"
+                        className="text-[10px] font-mono tabular-nums font-extrabold leading-none"
                       >
                         {h.windSpeed}
-                      </span>}
+                      </span>
                     </div>
 
                     {/* Visual speed intensity bar */}
